@@ -1799,6 +1799,8 @@ TEST(KiwiCpp, SentenceSplitWithTrailingEmoji)
 			{ u"정말 고마워요😊 내일 봐요.", { u"정말 고마워요😊", u"내일 봐요." } },
 			{ u"회의는 끝났습니다 👍 다음 안건입니다.", { u"회의는 끝났습니다 👍", u"다음 안건입니다." } },
 			{ u"좋다! 😀 다음 문장.", { u"좋다! 😀", u"다음 문장." } },
+			// An emoji attached to the next word starts the next sentence with it.
+			{ u"좋다! 😀다음 문장입니다.", { u"좋다!", u"😀다음 문장입니다." } },
 		})
 		{
 			auto ranges = kiwi.splitIntoSents(c.first, match);
@@ -1807,6 +1809,11 @@ TEST(KiwiCpp, SentenceSplitWithTrailingEmoji)
 			EXPECT_EQ(sents, c.second);
 		}
 	}
+
+	// An emoji attached to Latin text after a sentence ending does not join the two sentences.
+	auto ranges = kiwi.splitIntoSents(u"좋다! 😀Hello world.", Match::all);
+	EXPECT_EQ(ranges.size(), (size_t)2);
+	if (ranges.size() == 2) EXPECT_EQ(ranges[1].first, (size_t)4);
 }
 
 TEST(KiwiCpp, Issue181_SentenceSplitError)

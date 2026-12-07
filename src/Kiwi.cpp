@@ -160,6 +160,7 @@ namespace kiwi
 		} state = State::none;
 		size_t lastPosition = 0;
 		size_t lastLineNumber = 0;
+		POSTag lastTag = POSTag::unknown;
 	public:
 
 		bool next(const TokenInfo& t, size_t lineNumber, bool forceNewSent = false)
@@ -284,7 +285,9 @@ namespace kiwi
 					break;
 				case POSTag::sl:
 				case POSTag::sn:
-					if (lastPosition == t.position)
+					// 종결구두점에 바로 붙은 알파벳·숫자(3.14, e.g.)는 문장을 끝내지 않는다.
+					// 이모지에 붙은 경우는 이모지가 다음 문장의 시작이므로 해당하지 않는다.
+					if (lastPosition == t.position && lastTag != POSTag::w_emoji)
 					{
 						state = State::none;
 						break;
@@ -298,6 +301,7 @@ namespace kiwi
 			}
 			lastPosition = t.position + t.length;
 			lastLineNumber = lineNumber;
+			lastTag = t.tag;
 			return ret;
 		}
 	};
@@ -338,6 +342,7 @@ namespace kiwi
 				bool includePrevToken = i > 1 && 
 					(tokens[i - 1].tag == POSTag::so 
 						|| tokens[i - 1].tag == POSTag::sw 
+						|| tokens[i - 1].tag == POSTag::w_emoji
 						|| tokens[i - 1].tag == POSTag::sp 
 						|| tokens[i - 1].tag == POSTag::se
 						|| tokens[i - 1].tag == POSTag::sso)
