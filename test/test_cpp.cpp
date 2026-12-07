@@ -1787,6 +1787,28 @@ TEST(KiwiCpp, IssueP131_SentenceSplitError)
 	EXPECT_EQ(res[1], std::make_pair((size_t)10, (size_t)12));
 }
 
+TEST(KiwiCpp, SentenceSplitWithTrailingEmoji)
+{
+	// An emoji right after a sentence ending belongs to that sentence, the same as
+	// it does when emoji matching is off and the emoji is tagged SW.
+	Kiwi& kiwi = reuseKiwiInstance();
+	for (auto match : { Match::all, Match::all & ~Match::emoji })
+	{
+		for (auto& c : std::vector<std::pair<std::u16string, std::vector<std::u16string>>>{
+			{ u"좋아요😀. 다음 문장입니다.", { u"좋아요😀.", u"다음 문장입니다." } },
+			{ u"정말 고마워요😊 내일 봐요.", { u"정말 고마워요😊", u"내일 봐요." } },
+			{ u"회의는 끝났습니다 👍 다음 안건입니다.", { u"회의는 끝났습니다 👍", u"다음 안건입니다." } },
+			{ u"좋다! 😀 다음 문장.", { u"좋다! 😀", u"다음 문장." } },
+		})
+		{
+			auto ranges = kiwi.splitIntoSents(c.first, match);
+			std::vector<std::u16string> sents;
+			for (auto& r : ranges) sents.emplace_back(c.first.substr(r.first, r.second - r.first));
+			EXPECT_EQ(sents, c.second);
+		}
+	}
+}
+
 TEST(KiwiCpp, Issue181_SentenceSplitError)
 {
 	const char16_t* text = u"존 슈발John Schwall은 그에 꼭 들어맞는 흥미로운 사례였다. 슈발의 아버지와 할아버지는 스테이튼 아일랜드의 소방관이었다. “제 친가 쪽의 남자들은 모두 소방관이에요. 전 다 른 일을 하고 싶었죠.” 슈발이 말했다.";

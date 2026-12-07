@@ -144,8 +144,8 @@ namespace kiwi
 
 	/*
 	* 문장 분리 기준
-	* 1) 종결어미(ef) (요/jx)? (z_coda)? (so|sw|sh|sp|se|sf|(닫는 괄호))*
-	* 2) 종결구두점(sf) (so|sw|sh|sp|se|(닫는 괄호))*
+	* 1) 종결어미(ef) (요/jx)? (z_coda)? (so|sw|w_emoji|sh|sp|se|sf|(닫는 괄호))*
+	* 2) 종결구두점(sf) (so|sw|w_emoji|sh|sp|se|(닫는 괄호))*
 	* 3) 단 종결어미(ef) 바로 다음에 '요'가 아닌 조사(j)나 보조용언(vx), vcp, etm, 다른 어미(ec)가 뒤따르는 경우는 제외
 	*/
 	class SentenceParser
@@ -227,6 +227,7 @@ namespace kiwi
 					break;
 				case POSTag::so:
 				case POSTag::sw:
+				case POSTag::w_emoji:
 				case POSTag::sh:
 				case POSTag::sp:
 				case POSTag::se:
@@ -248,6 +249,7 @@ namespace kiwi
 				{
 				case POSTag::so:
 				case POSTag::sw:
+				case POSTag::w_emoji:
 				case POSTag::sh:
 				case POSTag::sp:
 				case POSTag::se:
@@ -267,6 +269,7 @@ namespace kiwi
 				{
 				case POSTag::so:
 				case POSTag::sw:
+				case POSTag::w_emoji:
 				case POSTag::sh:
 				case POSTag::se:
 				case POSTag::sp:
