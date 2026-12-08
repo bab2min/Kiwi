@@ -163,6 +163,14 @@ namespace kiwi
 		POSTag lastTag = POSTag::unknown;
 	public:
 
+		/**
+		* @brief 문단 나눔처럼 바깥에서 문장을 끝냈을 때, 남아 있는 문장 끝 대기 상태를 지운다.
+		*/
+		void resetPending()
+		{
+			state = State::none;
+		}
+
 		bool next(const TokenInfo& t, size_t lineNumber, bool forceNewSent = false)
 		{
 			bool ret = false;
@@ -401,6 +409,8 @@ namespace kiwi
 			if (nlPos > lastNlPos + 1 && sentPos == lastSentPos && !nestedSentEnd)
 			{
 				sentPos++;
+				// 문단 나눔이 이미 문장을 끝냈으므로, 앞 문장의 종결 대기 상태로 다음 문장을 또 나누지 않는다.
+				sp.resetPending();
 			}
 			t.sentPosition = sentPos;
 			t.subSentPosition = (i == nestedSentEnd || i == tokens[nestedSentEnd].pairedToken) ? 0 : subSentPos;

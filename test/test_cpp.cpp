@@ -1801,6 +1801,8 @@ TEST(KiwiCpp, SentenceSplitWithTrailingEmoji)
 			{ u"좋다! 😀 다음 문장.", { u"좋다! 😀", u"다음 문장." } },
 			// An emoji attached to the next word starts the next sentence with it.
 			{ u"좋다! 😀다음 문장입니다.", { u"좋다!", u"😀다음 문장입니다." } },
+			// An emoji that opens a new paragraph starts one sentence, not two.
+			{ u"좋다!\n\n😀 다음 문장.", { u"좋다!", u"😀 다음 문장." } },
 		})
 		{
 			auto ranges = kiwi.splitIntoSents(c.first, match);
