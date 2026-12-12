@@ -1996,7 +1996,7 @@ void KiwiBuilder::buildCombinedMorphemes(
 						);
 						if (inserted.second)
 						{
-							if (combiningSuffices.size() > 0xFF)
+							if (combiningSuffices.size() > 0xFFFF)
 							{
 								throw Exception{ "Too many partial morphemes for combining rules: " + to_string(combiningSuffices.size()) };
 							}

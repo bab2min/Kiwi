@@ -608,7 +608,7 @@ namespace kiwi
 					if (prevPath.combineSocket)
 					{
 						// merge <v> <chunk> with only the same socket
-						if (prevPath.combineSocket != curMorph->combineSocket || curMorph->isSingle())
+						if (!isSameCombineSocket(prevPath, curMorph) || curMorph->isSingle())
 						{
 							continue;
 						}
@@ -740,7 +740,7 @@ namespace kiwi
 						if (prevPath.combineSocket)
 						{
 							// merge <v> <chunk> with only the same socket
-							if (prevPath.combineSocket != curMorph->combineSocket || curMorph->isSingle())
+							if (!isSameCombineSocket(prevPath, curMorph) || curMorph->isSingle())
 							{
 								goto invalidCandidate;
 							}
