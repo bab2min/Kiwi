@@ -699,6 +699,7 @@ void KiwiBuilder::_addCorpusTo(
 	double splitCnt = 0;
 	size_t numLine = 0;
 	string line;
+	bool hasUnknownTag = false;
 
 	const auto insertWord = [&](const KString& form, POSTag tag, int senseId)
 	{
@@ -778,6 +779,12 @@ void KiwiBuilder::_addCorpusTo(
 		++numLine;
 		auto wstr = utf8To16(line);
 		if (!wstr.empty() && wstr.back() == '\n') wstr.pop_back();
+		if (wstr.empty() && hasUnknownTag)
+		{
+			wids.clear();
+			hasUnknownTag = false;
+			continue;
+		}
 		if (wstr.empty() && wids.size() > 1)
 		{
 			splitCnt += splitRatio;
@@ -818,10 +825,14 @@ void KiwiBuilder::_addCorpusTo(
 			if (i + 1 < fields.size())
 			{
 				t = toPOSTag(fields[i + 1]);
-				if (t == POSTag::max && !alreadyPrintError)
+				if (t == POSTag::max)
 				{
-					cerr << "Unknown tag(" << utf16To8(fields[i + 1]) << ") at line " << numLine << " :\t" << line << endl;
-					alreadyPrintError = true;
+					if (!alreadyPrintError)
+					{
+						cerr << "Unknown tag(" << utf16To8(fields[i + 1]) << ") at line " << numLine << ", dropping the sentence :\t" << line << endl;
+						alreadyPrintError = true;
+					}
+					hasUnknownTag = true;
 				}
 
 				if (t == POSTag::z_siot || i == mergedIndex)
@@ -874,7 +885,7 @@ void KiwiBuilder::_addCorpusTo(
 		}
 	}
 
-	if (wids.size() > 1)
+	if (wids.size() > 1 && !hasUnknownTag)
 	{
 		splitCnt += splitRatio;
 		auto& o = splitOut && splitCnt >= 1 ? *splitOut : out;
@@ -3035,6 +3046,24 @@ void KiwiBuilder::convertHSData(
 	const vector<pair<pair<string, POSTag>, vector<pair<string, POSTag>>>>* transform
 ) const
 {
+	vector<ifstream> files(inputPathes.size());
+	vector<istream*> inputs;
+	for (size_t i = 0; i < inputPathes.size(); ++i)
+	{
+		inputs.emplace_back(&openFile(files[i], inputPathes[i]));
+	}
+	convertHSData(inputs, outputPath, morphemeDefPath, morphemeDefMinCnt, generateOovDict, transform);
+}
+
+void KiwiBuilder::convertHSData(
+	const vector<istream*>& inputs,
+	const string& outputPath,
+	const string& morphemeDefPath,
+	size_t morphemeDefMinCnt,
+	bool generateOovDict,
+	const vector<pair<pair<string, POSTag>, vector<pair<string, POSTag>>>>* transform
+) const
+{
 	unique_ptr<KiwiBuilder> dummyBuilder;
 	const KiwiBuilder* srcBuilder = this;
 	MorphemeMap realMorph;
@@ -3075,10 +3104,9 @@ void KiwiBuilder::convertHSData(
 		}
 	}
 
-	for (auto& path : inputPathes)
+	for (auto* is : inputs)
 	{
-		ifstream ifs;
-		srcBuilder->addCorpusTo(sents, openFile(ifs, path), realMorph, 0, nullptr, 
+		srcBuilder->addCorpusTo(sents, *is, realMorph, 0, nullptr, 
 			generateOovDict ? &oovDict: nullptr,
 			transform ? &transformMap : nullptr	
 		);
@@ -3172,6 +3200,8 @@ HSDataset KiwiBuilder::makeHSDataset(const vector<string>& inputPathes,
 		optionForSplit.nounAugmentingProb = 0;
 		optionForSplit.emojiAugmentingProb = 0;
 		optionForSplit.sbAugmentingProb = 0;
+		optionForSplit.complexDropoutProb = 0;
+		optionForSplit.nonKeyframeProb = 1;
 		*splitDataset = HSDataset{ batchSize, causalContextSize, windowSize, true, numWorkers, optionForSplit };
 		splitDataset->dummyBuilder = dataset.dummyBuilder;
 		splitDataset->langModel = dataset.langModel;
@@ -3310,10 +3340,12 @@ HSDataset KiwiBuilder::makeHSDataset(const vector<string>& inputPathes,
 	}
 	dataset.knlmVocabSize = filteredKnlmVocabSize;
 
+	double expectedItems = 0;
 	for (size_t i = 0; i < sents.size(); ++i)
 	{
-		dataset.totalTokens += dataset.numValidTokensInSent(i) - 1;
+		expectedItems += dataset.expectedNumItemsInSent(i);
 	}
+	dataset.totalTokens = (size_t)(expectedItems + 0.5);
 	
 	if (!contextualMapper.empty())
 	{
