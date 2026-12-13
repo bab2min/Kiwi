@@ -16,7 +16,7 @@ var searchData=
   ['close_13',['close',['../structkiwi__stream__object__t.html#aef415d58898ed6297d2ed404282888fd',1,'kiwi_stream_object_t']]],
   ['clusterdata_14',['ClusterData',['../classkiwi_1_1ClusterData.html',1,'kiwi']]],
   ['combined_15',['combined',['../structkiwi_1_1MorphemeRaw.html#a613da3b0ee678935b86b3671fcd20e45',1,'kiwi::MorphemeRaw']]],
-  ['combinesocket_16',['combineSocket',['../structkiwi_1_1MorphemeRaw.html#a82c6720fbccbbad4b200c565f7380f37',1,'kiwi::MorphemeRaw']]],
+  ['combinesocket_16',['combineSocket',['../structkiwi_1_1MorphemeRaw.html#ac8564441ae49ffbbcb8dae05adc2a081',1,'kiwi::MorphemeRaw']]],
   ['comparatorignoringspace_17',['ComparatorIgnoringSpace',['../structkiwi_1_1ComparatorIgnoringSpace.html',1,'kiwi']]],
   ['concat_18',['concat',['../structkiwi_1_1tp_1_1concat.html',1,'kiwi::tp']]],
   ['concat_3c_20seq_3c_20_5fi1_2e_2e_2e_20_3e_2c_20seq_3c_20_5fi2_2e_2e_2e_20_3e_20_3e_19',['concat&lt; seq&lt; _i1... &gt;, seq&lt; _i2... &gt; &gt;',['../structkiwi_1_1tp_1_1concat_3_01seq_3_01__i1_8_8_8_01_4_00_01seq_3_01__i2_8_8_8_01_4_01_4.html',1,'kiwi::tp']]],

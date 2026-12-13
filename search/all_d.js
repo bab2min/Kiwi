@@ -21,7 +21,7 @@ var searchData=
   ['morpheme_18',['Morpheme',['../structkiwi_1_1Morpheme.html',1,'kiwi']]],
   ['morphemedef_19',['MorphemeDef',['../structkiwi_1_1MorphemeDef.html',1,'kiwi']]],
   ['morphemedropout_20',['morphemeDropout',['../structkiwi_1_1GenerativeMAOption.html#ac95fa8b6ff0c94ff523607210a23c7a0',1,'kiwi::GenerativeMAOption']]],
-  ['morphemeraw_21',['MorphemeRaw',['../structkiwi_1_1MorphemeRaw.html',1,'kiwi::MorphemeRaw'],['../structkiwi_1_1MorphemeRaw.html#adbfe0b0a46369012e8bccab4f0f70732',1,'kiwi::MorphemeRaw::MorphemeRaw()']]],
+  ['morphemeraw_21',['MorphemeRaw',['../structkiwi_1_1MorphemeRaw.html',1,'kiwi::MorphemeRaw'],['../structkiwi_1_1MorphemeRaw.html#a8c3f4c1b6fbdf0a308e230ac8a7cc9ce',1,'kiwi::MorphemeRaw::MorphemeRaw()']]],
   ['morphemetokenids_22',['morphemeTokenIds',['../structkiwi_1_1GenerativeMAOption.html#ab667aab6a5e69b25550d884da29aaed1',1,'kiwi::GenerativeMAOption']]],
   ['morphgraph_23',['MorphGraph',['../structkiwi_1_1MorphGraph.html',1,'kiwi']]],
   ['morphgraphedge_24',['MorphGraphEdge',['../structkiwi_1_1MorphGraphEdge.html',1,'kiwi']]],
