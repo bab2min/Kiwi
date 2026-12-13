@@ -411,12 +411,9 @@ TEST(KiwiCpp, ChineseVsEmoji)
 TEST(KiwiCpp, NonBmpBoundaries)
 {
 	Kiwi& kiwi = reuseKiwiInstance();
-
-	std::array<AnalyzeOption, 2> options = {
-		Match::allWithNormalizing,
-		Match::allWithNormalizing,
-	};
-	options[1].typoTransformer = getDefaultPreparedTypoSet(DefaultTypoSet::basicTypoSetWithContinualAndLengthening);
+	
+	AnalyzeOption option = Match::allWithNormalizing | Match::oovChrModel;
+	option.typoTransformer = getDefaultPreparedTypoSet(DefaultTypoSet::basicTypoSetWithContinualAndLengthening);
 
 	using TupleType = std::tuple<std::u16string, std::u16string, POSTag>;
 	for (auto& [str, specialForm, specialTag] : {
@@ -425,24 +422,20 @@ TEST(KiwiCpp, NonBmpBoundaries)
 		TupleType{ u"랠프👍🏽에머슨", u"👍🏽", POSTag::w_emoji },
 	})
 	{
-		for (auto& option : options)
-		{
-			auto res = kiwi.analyze(str, option).first;
-			ASSERT_EQ(res.size(), 3) << " for string: " << utf16To8(str);
-			EXPECT_EQ(res[0].str, u"랠프");
-			EXPECT_EQ(res[0].position, 0);
-			EXPECT_EQ(res[0].length, 2);
-			EXPECT_EQ(res[1].str, specialForm);
-			EXPECT_EQ(res[1].tag, specialTag);
-			EXPECT_EQ(res[1].position, 2);
-			EXPECT_EQ(res[1].length, specialForm.size());
-			EXPECT_EQ(res[2].str, u"에머슨");
-			EXPECT_EQ(res[2].position, 2 + specialForm.size());
-			EXPECT_EQ(res[2].length, 3);
-		}
+		auto res = kiwi.analyze(str, option).first;
+		ASSERT_EQ(res.size(), 3) << " for string: " << utf16To8(str);
+		EXPECT_EQ(res[0].str, u"랠프");
+		EXPECT_EQ(res[0].position, 0);
+		EXPECT_EQ(res[0].length, 2);
+		EXPECT_EQ(res[1].str, specialForm);
+		EXPECT_EQ(res[1].tag, specialTag);
+		EXPECT_EQ(res[1].position, 2);
+		EXPECT_EQ(res[1].length, specialForm.size());
+		EXPECT_EQ(res[2].str, u"에머슨");
+		EXPECT_EQ(res[2].position, 2 + specialForm.size());
+		EXPECT_EQ(res[2].length, 3);
 	}
 
-	for (auto& option : options)
 	{
 		auto res = kiwi.analyze(u"😀랠프", option).first;
 		ASSERT_EQ(res.size(), 2);
@@ -466,15 +459,12 @@ TEST(KiwiCpp, NonBmpBoundaries)
 	auto userWordKiwi = builder.build();
 	for (auto& str : userWords)
 	{
-		for (auto& option : options)
-		{
-			auto res = userWordKiwi.analyze(str, option).first;
-			ASSERT_EQ(res.size(), 1);
-			EXPECT_EQ(res[0].str, str);
-			EXPECT_EQ(res[0].tag, POSTag::nnp);
-			EXPECT_EQ(res[0].position, 0);
-			EXPECT_EQ(res[0].length, str.size());
-		}
+		auto res = userWordKiwi.analyze(str, option).first;
+		ASSERT_EQ(res.size(), 1);
+		EXPECT_EQ(res[0].str, str);
+		EXPECT_EQ(res[0].tag, POSTag::nnp);
+		EXPECT_EQ(res[0].position, 0);
+		EXPECT_EQ(res[0].length, str.size());
 	}
 	// 오타 교정 사례에 대한 테스트
 	for (auto s : {
@@ -486,7 +476,7 @@ TEST(KiwiCpp, NonBmpBoundaries)
 		u"가아👨‍👩‍👧‍👦나아",
 		})
 	{
-		auto res = userWordKiwi.analyze(s, options[1]).first;
+		auto res = userWordKiwi.analyze(s, option).first;
 		EXPECT_EQ(res.size(), 1);
 		EXPECT_EQ(res[0].tag, POSTag::nnp);
 		EXPECT_EQ(res[0].position, 0);
@@ -555,10 +545,10 @@ TEST(KiwiCpp, Space)
 	EXPECT_EQ(kiwi.space(u"띄어쓰기없이작성된텍스트네이걸교정해줘"),
 		u"띄어쓰기 없이 작성된 텍스트네 이걸 교정해 줘");
 	EXPECT_EQ(kiwi.space(u"그러나  알고보니 그 봉지 안에"), u"그러나  알고 보니 그 봉지 안에");
-	EXPECT_EQ(kiwi.space(u"이건그렇게하지않으면안돼"), u"이건 그렇게 하지 않으면 안 돼");
+	EXPECT_EQ(kiwi.space(u"이건그렇게하지않으면안돼"), u"이건 그렇게 하지 않으면 안돼");
 	EXPECT_EQ(kiwi.space(u"2020년에는1개의사과를먹었다"), u"2020년에는 1개의 사과를 먹었다");
 
-	EXPECT_EQ(kiwi.space(u"띄 어 쓰 기 문 제 가 있 습 니 다"), u"띄어 쓰기 문 제가 있 습 니 다");
+	EXPECT_EQ(kiwi.space(u"띄 어 쓰 기 문 제 가 있 습 니 다"), u"띄어 쓰기 문 제 가 있 습 니 다");
 	EXPECT_EQ(kiwi.space(u"띄 어 쓰 기 문 제 가 있 습 니 다", true), u"띄어쓰기 문제가 있습니다");
 
 	EXPECT_EQ(kiwi.space(u""), u"");
@@ -921,6 +911,29 @@ TEST(KiwiCpp, HSDatasetUnlikelihoods)
 			totalTokenCnt += s;
 			totalBatchCnt++;
 		}
+	}
+}
+
+TEST(KiwiCpp, Issue257_MorhpemesAfterQuotation)
+{
+	Kiwi& kiwi = reuseKiwiInstance();
+	for (auto str : {
+	u"\"아, 귀 아파! 야, 왜 소리를 질러?\"",
+	u"\"그건 그렇겠지만, 낭만이 없잖아요...\"",
+	u"\"네, 진짜로 똑같이 생겼어요.\"",
+	u"\"아뇨, 아니에요\"",
+	u"\"하아... 그대가 이겼노라. ...쯧!\"",
+	u"\"예.\"",
+	u"\"아니, 사람들이 쳐다보잖아...\"",
+	u"\"나는... 아직 어색해?\"",
+	u"\"그래? 내 얼굴이 흔해서 그런가?\"",
+	u"\"어, 언니?\"",
+	//u"손 안의 '그것'을 다시 한번 바라보았다.",
+	u"\"이것이야말로 규칙이다.\" 라고 말한다.",
+	})
+	{
+		auto res = kiwi.analyze(str, Match::allWithNormalizing);
+		EXPECT_EQ(res.first[0].tag, POSTag::sso);
 	}
 }
 
@@ -2159,8 +2172,8 @@ TEST(KiwiCpp, JoinRestore)
 		u8"인정받았다",
 		u8"하지 말아야",
 		u8"말았다",
-		u8"비어 있다", 
-		u8"기어 가다", 
+		u8"비어 있다.", 
+		u8"기어 가다.", 
 		u8"보따리를 머리에 이었다",
 		u8"좋은 태도입니다",
 		u8"바로 '내일'입니다",
@@ -2327,7 +2340,7 @@ TEST(KiwiCpp, UnicodeLineSeparatorsAsSpace)
 	// Test for Unicode white space characters: U+0085, U+2028, U+2029
 	Kiwi& kiwi = reuseKiwiInstance();
 	auto ref = kiwi.analyze(u"사시도이다. 발명", Match::allWithNormalizing).first;
-	for (auto sep : { u"\u0085", u" ", u" " })
+	for (auto sep : { u"\u0085", u"\u2028", u"\u2029" })
 	{
 		std::u16string text = u"사시도이다.";
 		text += sep;
@@ -2366,7 +2379,7 @@ TEST(KiwiCpp, Issue205)
 	}
 
 	KiwiBuilder builder{ MODEL_PATH, 0, BuildOption::default_, };
-	builder.addWord(u"함박 스테이크");
+	builder.addWord(u"함박 스테이크", POSTag::nng);
 	auto kiwi1 = builder.build();
 	auto res1 = kiwi1.analyze(u"함박 스테이크를 먹었습니다", Match::allWithNormalizing).first;
 

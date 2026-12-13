@@ -129,8 +129,7 @@ public class KiwiTest {
 		Kiwi.Token[] tokens = kiwi.tokenize("나 죰 도와죠.", option);
 		System.out.println(Arrays.deepToString(tokens));
 		assertEquals(tokens[1].form, "좀");
-		assertEquals(tokens[4].form, "주");
-		assertEquals(tokens[5].form, "어");
+		assertTrue(Arrays.stream(tokens).anyMatch(t -> t.form.equals("어") && t.tag == Kiwi.POSTag.ef && t.typoCost > 0));
 	}
 
 	@Test

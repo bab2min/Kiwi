@@ -710,6 +710,19 @@ struct SearchState : public LengtheningTypoNodes<lengtheningTypoTolerant>
 	}
 };
 
+// Trie 노드에는 공백을 뺀 형태가 같은 Form 묶음(formHash가 같은 연속 구간)의 첫 Form만 들어 있다
+template<class Fn>
+inline void forEachFormIgnoringSpace(const Form* f, Fn&& fn)
+{
+	while (1)
+	{
+		fn(f);
+		const Form* next = f + 1 + f->hasQuotedHaForm;
+		if (f->formHash != next->formHash) break;
+		f = next;
+	}
+}
+
 class Splitter
 {
 public:
@@ -1493,7 +1506,7 @@ public:
 							else if (!trie.hasSubmatch(cand))
 							{
 								if (cand->form.size() < minFormLen) break;
-								candidates.emplace_back(cand);
+								forEachFormIgnoringSpace(cand, [&](const Form* f) { candidates.emplace_back(f); });
 							}
 						}
 					}
@@ -1507,7 +1520,7 @@ public:
 							if (cand && !trie.hasSubmatch(cand))
 							{
 								if (cand->form.size() < minFormLen) continue;
-								candidates.emplace_back(cand, lengtheningSize);
+								forEachFormIgnoringSpace(cand, [&](const Form* f) { candidates.emplace_back(f, lengtheningSize); });
 							}
 						}
 					}
