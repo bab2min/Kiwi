@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include <algorithm>
 #include <vector>
 #include <utility>
 #include <kiwi/Types.h>
@@ -488,6 +489,13 @@ namespace kiwi
 	inline KString normalizeHangul(std::u16string_view hangul)
 	{
 		return normalizeHangul(hangul.begin(), hangul.end());
+	}
+
+	template<class Str>
+	inline Str removeInvisibleFormatChrs(Str str)
+	{
+		str.erase(std::remove_if(str.begin(), str.end(), isInvisibleFormatChr), str.end());
+		return str;
 	}
 
 	/**
