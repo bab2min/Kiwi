@@ -2229,6 +2229,105 @@ TEST(KiwiCpp, JoinRestore)
 	}
 }
 
+TEST(KiwiCpp, IssueP216_InvisibleFormatChr)
+{
+	Kiwi& kiwi = reuseKiwiInstance();
+	for (char16_t chr : { u'\u200B', u'\u200C', u'\u200E', u'\u200F', u'\u2060' })
+	{
+		for (std::u16string s : {
+			u"미|나리", u"테스트용|문자열입니다.", u"|안녕하세요|", u"단어 | 단어", u"간|다", u"갔||다.",
+			u"끝났다.|새 문장이다.", u"끝났다.|2024년에 시작했다.", u"끝났다. “|새 문장이다.”", u"끝났다.|😀 새 문장이다.", u"first|name", u"http://a.com/|b", u"좋다|\n|싫다", u"|", u"| |",
+		})
+		{
+			std::u16string plain, text;
+			std::vector<size_t> positions;
+			for (auto c : s)
+			{
+				if (c != u'|')
+				{
+					positions.emplace_back(text.size());
+					plain.push_back(c);
+				}
+				text.push_back(c == u'|' ? chr : c);
+			}
+
+			const auto expected = kiwi.analyze(plain, Match::allWithNormalizing);
+			const auto result = kiwi.analyze(text, Match::allWithNormalizing);
+			EXPECT_FLOAT_EQ(result.second, expected.second);
+			ASSERT_EQ(result.first.size(), expected.first.size());
+			for (size_t i = 0; i < result.first.size(); ++i)
+			{
+				const auto& r = result.first[i];
+				const auto& e = expected.first[i];
+				EXPECT_EQ(r.str, e.str);
+				EXPECT_EQ(r.tag, e.tag);
+				EXPECT_EQ(r.wordPosition, e.wordPosition);
+				EXPECT_EQ(r.sentPosition, e.sentPosition);
+				EXPECT_EQ(r.position, positions[e.position]);
+				EXPECT_EQ(r.position + r.length, positions[e.position + e.length - 1] + 1);
+			}
+		}
+	}
+
+	// 직접 지정한 구간 안의 문자는 그대로 남긴다
+	const auto tokens = kiwi.analyze(u"단어\u200B하나", Match::allWithNormalizing, { PretokenizedSpan{ 2, 3, {} } }).first;
+	ASSERT_EQ(tokens.size(), 3);
+	EXPECT_EQ(tokens[1].str, u"\u200B");
+	EXPECT_EQ(tokens[1].position, 2);
+	EXPECT_EQ(tokens[1].length, 1);
+
+	const auto spaced = kiwi.analyze(u"a \u200B b", Match::allWithNormalizing, { PretokenizedSpan{ 2, 3, {} } }).first;
+	ASSERT_EQ(spaced.size(), 3);
+	EXPECT_EQ(spaced[1].wordPosition, 1);
+	EXPECT_EQ(spaced[2].wordPosition, 2);
+
+	KiwiBuilder builder{ MODEL_PATH, 0, BuildOption::default_, };
+	EXPECT_TRUE(builder.addWord(u"갸뱌\u200B댜", POSTag::nnb, 0).second);
+	EXPECT_FALSE(builder.addWord(u"\u200B", POSTag::nnp, 0).second);
+	EXPECT_TRUE(builder.addWord(u"\u1100\u200B\u1161뱌뱌", POSTag::nnp, 0).second);
+	EXPECT_FALSE(builder.addWord(u"가뱌뱌", POSTag::nnp, 0).second);
+	EXPECT_FALSE(builder.addPreAnalyzedWord(u"\u200B", { { u"나", POSTag::np, undefSenseId }, { u"는", POSTag::jx, undefSenseId } }));
+	const auto kw = builder.build();
+	for (auto s : { u"갸뱌댜", u"갸뱌\u200B댜", u"갸\u200B뱌댜" })
+	{
+		const auto res = kw.analyze(s, Match::allWithNormalizing).first;
+		ASSERT_EQ(res.size(), 1);
+		EXPECT_EQ(res[0].str, u"갸뱌댜");
+	}
+	EXPECT_NE(kw.findMorpheme(u"갸뱌댜", POSTag::nnb), nullptr);
+	EXPECT_EQ(kw.findMorpheme(u"갸뱌\u200B댜", POSTag::nnb), nullptr);
+	EXPECT_NE(kw.findMorpheme(u"가뱌뱌", POSTag::nnp), nullptr);
+
+	// 구간만 지정하면 서식 문자를 빼고, 형태까지 지정하면 지정한 그대로 쓴다
+	auto res = kw.analyze(u"갸뱌\u200B댜", Match::allWithNormalizing, { PretokenizedSpan{ 0, 4, {} } }).first;
+	ASSERT_EQ(res.size(), 1);
+	EXPECT_EQ(res[0].str, u"갸뱌댜");
+	EXPECT_EQ(res[0].tag, POSTag::nnb);
+	EXPECT_EQ(res[0].length, 4);
+
+	res = kw.analyze(u"갸뱌\u200B댜", Match::allWithNormalizing, { PretokenizedSpan{ 0, 4, { BasicToken{ u"갸뱌\u200B댜", 0, 4, POSTag::nnb } } } }).first;
+	ASSERT_EQ(res.size(), 1);
+	EXPECT_EQ(res[0].str, u"갸뱌\u200B댜");
+	EXPECT_EQ(res[0].tag, POSTag::nnb);
+	EXPECT_EQ(res[0].length, 4);
+
+	res = kw.analyze(u"단어\u200B하나", Match::allWithNormalizing, { PretokenizedSpan{ 0, 5, {
+		BasicToken{ u"단어", 0, 2, POSTag::nng }, BasicToken{ u"\u200B", 2, 3, POSTag::sw }, BasicToken{ u"하나", 3, 5, POSTag::nr }
+	} } }).first;
+	ASSERT_EQ(res.size(), 3);
+	EXPECT_EQ(res[1].str, u"\u200B");
+	EXPECT_EQ(res[1].position, 2);
+	EXPECT_EQ(res[1].length, 1);
+	EXPECT_EQ(res[2].position, 3);
+
+	// 길이가 0인 형태소
+	res = kiwi.analyze(u"마감이 별로\u200B라 삐뚤합니다.", Match::allWithNormalizing).first;
+	const auto vcp = std::find_if(res.begin(), res.end(), [](const TokenInfo& t) { return t.tag == POSTag::vcp; });
+	ASSERT_NE(vcp, res.end());
+	EXPECT_EQ(vcp->position, 7);
+	EXPECT_EQ(vcp->length, 0);
+}
+
 TEST(KiwiCpp, IssueP220)
 {
 	Kiwi& kiwi = reuseKiwiInstance();
@@ -3063,6 +3162,36 @@ TEST(KiwiCpp, MorphGraphPositions)
 	{
 		if (e.morphs == GraphMorphs{ { u"ᆫ다", POSTag::ef } }) EXPECT_EQ(edgeSpan(graph, e), std::make_pair(0u, 2u));
 		if (e.morphs == GraphMorphs{ { u"가", POSTag::vv } }) EXPECT_EQ(edgeSpan(graph, e), std::make_pair(0u, 1u));
+	}
+}
+
+TEST(KiwiCpp, MorphGraphInvisibleFormatChr)
+{
+	Kiwi& kiwi = reuseKiwiInstance();
+	const AnalyzeOption option{ Match::allWithNormalizing };
+	for (std::u16string s : { u"|미|나리를 샀다", u"갸뱌|댜를 A|BC와 1|2에 갔|다|" })
+	{
+		std::u16string plain, withZwsp;
+		for (auto c : s)
+		{
+			if (c != u'|') plain.push_back(c);
+			withZwsp.push_back(c == u'|' ? u'\u200B' : c);
+		}
+		const auto expected = kiwi.buildMorphGraph(plain, option);
+		const auto graph = kiwi.buildMorphGraph(withZwsp, option);
+		ASSERT_EQ(graph.numStates, expected.numStates);
+		ASSERT_EQ(graph.edges.size(), expected.edges.size());
+		for (size_t i = 0; i < graph.edges.size(); ++i)
+		{
+			EXPECT_EQ(graph.edges[i].from, expected.edges[i].from);
+			EXPECT_EQ(graph.edges[i].to, expected.edges[i].to);
+			EXPECT_EQ(graph.edges[i].morphs, expected.edges[i].morphs);
+
+			// 원문 구간은 서식 문자로 시작하거나 끝나지 않는다
+			const auto span = edgeSpan(graph, graph.edges[i]);
+			EXPECT_NE(withZwsp[span.first], u'\u200B');
+			EXPECT_NE(withZwsp[span.second - 1], u'\u200B');
+		}
 	}
 }
 

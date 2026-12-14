@@ -327,6 +327,25 @@ namespace kiwi
 		return false;
 	}
 
+	/**
+	* @brief 화면에 보이지 않고 단어 경계도 아닌 서식 문자인지 확인한다.
+	* 
+	* @note U+200D(ZWJ)는 이모지를 잇는 데 쓰이므로 포함하지 않는다.
+	*/
+	inline bool isInvisibleFormatChr(char16_t c)
+	{
+		switch (c)
+		{
+		case u'\u200B': // zero width space
+		case u'\u200C': // zero width non-joiner
+		case u'\u200E': // left-to-right mark
+		case u'\u200F': // right-to-left mark
+		case u'\u2060': // word joiner
+			return true;
+		}
+		return false;
+	}
+
 	class SpaceSplitIterator
 	{
 		std::u16string::const_iterator mBegin, mChunk, mEnd;
