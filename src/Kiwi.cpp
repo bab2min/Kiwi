@@ -495,7 +495,7 @@ namespace kiwi
 				if (!continuousSpace) ++position;
 				continuousSpace = true;
 			}
-			else
+			else if (!isInvisibleFormatChr(*first))
 			{
 				continuousSpace = false;
 			}
@@ -1070,7 +1070,10 @@ namespace kiwi
 		normalizedStr.clear();
 		positionTable.clear();
 		pretokenizedGroup.clear();
-		normalizeHangulWithPosition(str.begin(), str.end(), back_inserter(normalizedStr), back_inserter(positionTable));
+		normalizeHangulWithPosition(str.begin(), str.end(), back_inserter(normalizedStr), back_inserter(positionTable), [&](size_t i)
+		{
+			return any_of(pretokenized.begin(), pretokenized.end(), [&](const PretokenizedSpan& s) { return s.begin <= i && i < s.end; });
+		});
 
 		if (!!(option.match & Match::normalizeCoda)) normalizeCoda(normalizedStr.begin(), normalizedStr.end());
 
@@ -1307,7 +1310,7 @@ namespace kiwi
 		}
 	}
 
-	MorphGraph Kiwi::buildMorphGraph(const u16string& str, AnalyzeOption option,
+	MorphGraph Kiwi::buildMorphGraph(const u16string& rawStr, AnalyzeOption option,
 		const MorphGraphOption& graphOption,
 		const optional<KiwiConfig>& overrideConfig) const
 	{
@@ -1442,7 +1445,18 @@ namespace kiwi
 			}
 		};
 		// graphOption.topN > 0이면 같은 노드에서 찾은 상위 분석도 topPaths로 받는다
-		ret.topPaths = analyzeWithNodes(str, graphOption.topN, option, {}, config, normalizedStr, positionTable, addNodeEdges);
+		ret.topPaths = analyzeWithNodes(rawStr, graphOption.topN, option, {}, config, normalizedStr, positionTable, addNodeEdges);
+
+		// 미등록어 구간도 분석과 똑같이 보이지 않는 서식 문자를 뺀 문자열에서 찾는다
+		u16string str;
+		Vector<uint32_t> strPositions;
+		for (size_t i = 0; i < rawStr.size(); ++i)
+		{
+			if (isInvisibleFormatChr(rawStr[i])) continue;
+			str.push_back(rawStr[i]);
+			strPositions.emplace_back(positionTable[i]);
+		}
+		strPositions.emplace_back(positionTable.back());
 
 		// 글자별 태그. 끝에 unknown을 하나 두어 구간을 훑는 반복이 끝에서 멈추게 한다
 		Vector<POSTag> tags(str.size() + 1, POSTag::unknown);
@@ -1452,7 +1466,7 @@ namespace kiwi
 		{
 			Morphs morphs;
 			morphs.emplace_back(move(surface), tag);
-			edges.push_back({ positionTable[a], positionTable[b], 0, move(morphs) });
+			edges.push_back({ strPositions[a], strPositions[b], 0, move(morphs) });
 		};
 
 		// 미등록어 구간(태그 UN): 한글 음절로만 된 구간은 어디서나, 공백을 낀 구간은 공백을 하나로 줄여서. 품사는 쓰는 쪽이 정한다

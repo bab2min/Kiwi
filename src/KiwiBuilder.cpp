@@ -1609,6 +1609,7 @@ inline KString normalizeWhitespace(const KString& str)
 	bool prevIsSpace = false;
 	for (auto c : str)
 	{
+		if (isInvisibleFormatChr(c)) continue;
 		if (isSpace(c))
 		{
 			if (!prevIsSpace)
@@ -1661,6 +1662,8 @@ pair<uint32_t, bool> KiwiBuilder::addWord(U16StringView newForm, MorphemeDef def
 	if (newForm.empty()) return make_pair((uint32_t)0, false);
 
 	auto normalizedForm = normalizeWhitespace(normalizeHangul(newForm));
+	if (normalizedForm.empty()) return make_pair((uint32_t)0, false);
+
 	auto& f = addForm(normalizedForm);
 	if (f.candidate.empty())
 	{
