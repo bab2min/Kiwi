@@ -951,6 +951,7 @@ namespace kiwi
 		 * `score` 값을 높게 설정할수록 다른 후보들과의 경쟁에서 이 형태소가 더 높은 점수를 받아 최종 분석 결과에 노출될 가능성이 높아진다.
 		 * 만약 이 방법으로 추가된 형태소가 원치 않는 상황에서 과도하게 출력되는 경우라면 `score`를 더 작은 값으로,
 		 * 반대로 원하는 상황에서도 출력되지 않는 경우라면 `score`를 더 큰 값으로 조절하는 게 좋다.
+		 * @note `form`에 포함된 보이지 않는 서식 문자(U+200B 등)는 제거된 뒤 등록된다.
 		 */
 		std::pair<uint32_t, bool> addWord(const std::u16string& form, MorphemeDef def = POSTag::nnp,
 			float score = 0);

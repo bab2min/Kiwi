@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include <algorithm>
 #include <vector>
 #include <utility>
 #include <kiwi/Types.h>
@@ -490,14 +491,27 @@ namespace kiwi
 		return normalizeHangul(hangul.begin(), hangul.end());
 	}
 
-	template<class It, class StrOut, class PosOut>
-	inline void normalizeHangulWithPosition(It first, It last, StrOut strOut, PosOut posOut)
+	template<class Str>
+	inline Str removeInvisibleFormatChrs(Str str)
+	{
+		str.erase(std::remove_if(str.begin(), str.end(), isInvisibleFormatChr), str.end());
+		return str;
+	}
+
+	/**
+	* @brief 한글을 정규화하면서 원문 각 글자의 정규화 위치를 함께 구한다. 보이지 않는 서식 문자는 결과에서 빠진다.
+	* 
+	* @param keepInvisible 원문 위치를 받아, 그 위치의 보이지 않는 서식 문자를 남길지를 반환하는 함수
+	*/
+	template<class It, class StrOut, class PosOut, class KeepInvisible>
+	inline void normalizeHangulWithPosition(It first, It last, StrOut strOut, PosOut posOut, KeepInvisible keepInvisible)
 	{
 		size_t s = 0;
-		for (; first != last; ++first)
+		for (size_t i = 0; first != last; ++first, ++i)
 		{
 			auto c = *first;
 			*posOut++ = s;
+			if (isInvisibleFormatChr(c) && !keepInvisible(i)) continue;
 			if (c == 0xB42C) c = 0xB410;
 			if (0xAC00 <= c && c < 0xD7A4)
 			{
@@ -517,6 +531,12 @@ namespace kiwi
 			}
 		}
 		*posOut++ = s;
+	}
+
+	template<class It, class StrOut, class PosOut>
+	inline void normalizeHangulWithPosition(It first, It last, StrOut strOut, PosOut posOut)
+	{
+		normalizeHangulWithPosition(first, last, strOut, posOut, [](size_t) { return false; });
 	}
 
 	template<class It>

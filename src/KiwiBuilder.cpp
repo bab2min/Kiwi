@@ -1660,7 +1660,9 @@ pair<uint32_t, bool> KiwiBuilder::addWord(U16StringView newForm, MorphemeDef def
 {
 	if (newForm.empty()) return make_pair((uint32_t)0, false);
 
-	auto normalizedForm = normalizeWhitespace(normalizeHangul(newForm));
+	auto normalizedForm = normalizeWhitespace(normalizeHangul(removeInvisibleFormatChrs(u16string{ newForm.begin(), newForm.end() })));
+	if (normalizedForm.empty()) return make_pair((uint32_t)0, false);
+
 	auto& f = addForm(normalizedForm);
 	if (f.candidate.empty())
 	{
@@ -2116,7 +2118,7 @@ pair<uint32_t, bool> KiwiBuilder::addWord(const char16_t* form, MorphemeDef def,
 
 size_t KiwiBuilder::findMorpheme(U16StringView form, POSTag tag, uint8_t senseId) const
 {
-	auto normalized = normalizeWhitespace(normalizeHangul(form));
+	auto normalized = normalizeWhitespace(normalizeHangul(removeInvisibleFormatChrs(u16string{ form.begin(), form.end() })));
 	auto it = formMap.find(normalized);
 	if (it == formMap.end()) return -1;
 
@@ -2176,6 +2178,7 @@ bool KiwiBuilder::addPreAnalyzedWord(U16StringView form, const vector<tuple<U16,
 
 	auto normalized = normalizeHangulWithPosition(form);
 	normalized.first = normalizeWhitespace(normalized.first);
+	if (normalized.first.empty()) return false;
 
 	for (auto& p : positions)
 	{

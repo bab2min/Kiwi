@@ -158,10 +158,20 @@ namespace kiwi
 			z_coda,
 			sf,
 		} state = State::none;
+		const u16string& str;
 		size_t lastPosition = 0;
 		size_t lastLineNumber = 0;
 		POSTag lastTag = POSTag::unknown;
 	public:
+		SentenceParser(const u16string& _str) : str{ _str } {}
+
+		/**
+		* @brief 원문의 두 위치 사이에 보이지 않는 서식 문자 외에 아무것도 없는지 확인한다.
+		*/
+		bool isAdjacent(size_t end, size_t begin) const
+		{
+			return end <= begin && all_of(str.begin() + end, str.begin() + begin, isInvisibleFormatChr);
+		}
 
 		/**
 		* @brief 문단 나눔처럼 바깥에서 문장을 끝냈을 때, 남아 있는 문장 끝 대기 상태를 지운다.
@@ -295,7 +305,7 @@ namespace kiwi
 				case POSTag::sn:
 					// 종결구두점에 바로 붙은 알파벳·숫자(3.14, e.g.)는 문장을 끝내지 않는다.
 					// 이모지에 붙은 경우는 이모지가 다음 문장의 시작이므로 해당하지 않는다.
-					if (lastPosition == t.position && lastTag != POSTag::w_emoji)
+					if (isAdjacent(lastPosition, t.position) && lastTag != POSTag::w_emoji)
 					{
 						state = State::none;
 						break;
@@ -314,9 +324,9 @@ namespace kiwi
 		}
 	};
 
-	inline bool hasSentences(const TokenInfo* first, const TokenInfo* last)
+	inline bool hasSentences(const u16string& str, const TokenInfo* first, const TokenInfo* last)
 	{
-		SentenceParser sp;
+		SentenceParser sp{ str };
 		for (; first != last; ++first)
 		{
 			if (sp.next(*first, 0)) return true;
@@ -337,9 +347,9 @@ namespace kiwi
 	/**
 	* @brief tokens에 문장 번호 및 줄 번호를 채워넣는다.
 	*/
-	inline void fillSentLineInfo(vector<TokenInfo>& tokens, const vector<size_t>& newlines)
+	inline void fillSentLineInfo(vector<TokenInfo>& tokens, const u16string& str, const vector<size_t>& newlines)
 	{
-		SentenceParser sp;
+		SentenceParser sp{ str };
 		uint32_t sentPos = 0, lastSentPos = 0, subSentPos = 0, accumSubSent = 1, accumWordPos = 0, lastWordPos = 0;
 		size_t nlPos = 0, lastNlPos = 0, nestedSentEnd = 0, nestedEnd = 0;
 		for (size_t i = 0; i < tokens.size(); ++i)
@@ -354,8 +364,9 @@ namespace kiwi
 						|| tokens[i - 1].tag == POSTag::sp 
 						|| tokens[i - 1].tag == POSTag::se
 						|| tokens[i - 1].tag == POSTag::sso)
-					&& tokens[i - 1].endPos() == tokens[i].position
-					&& tokens[i - 1].position > tokens[i - 2].endPos();
+					&& sp.isAdjacent(tokens[i - 1].endPos(), tokens[i].position)
+					&& tokens[i - 1].position > tokens[i - 2].endPos()
+					&& !sp.isAdjacent(tokens[i - 2].endPos(), tokens[i - 1].position);
 				if (nestedSentEnd)
 				{
 					subSentPos++;
@@ -380,7 +391,7 @@ namespace kiwi
 
 			if (!nestedSentEnd && !nestedEnd && t.tag == POSTag::sso && t.pairedToken != (uint32_t)-1)
 			{
-				if (!hasSentences(&tokens[i], &tokens[t.pairedToken]))
+				if (!hasSentences(str, &tokens[i], &tokens[t.pairedToken]))
 				{
 					nestedEnd = t.pairedToken;
 					subSentPos = 0;
@@ -479,8 +490,8 @@ namespace kiwi
 	* 생성된다.
 	*
 	*/
-	template<class It>
-	void getWordPositions(Vector<uint16_t>& out, It first, It last)
+	template<class It, class KeepInvisible>
+	void getWordPositions(Vector<uint16_t>& out, It first, It last, KeepInvisible keepInvisible)
 	{
 		out.resize(distance(first, last));
 		uint32_t position = 0;
@@ -495,7 +506,7 @@ namespace kiwi
 				if (!continuousSpace) ++position;
 				continuousSpace = true;
 			}
-			else
+			else if (!isInvisibleFormatChr(*first) || keepInvisible(i))
 			{
 				continuousSpace = false;
 			}
@@ -764,7 +775,8 @@ namespace kiwi
 				auto& token = rarr.back();
 				token.morph = within(s.morph, pretokenizedGroup.morphemes) ? nullptr : s.morph;
 				size_t beginPos = (upper_bound(positionTable.begin(), positionTable.end(), s.begin) - positionTable.begin()) - 1;
-				size_t endPos = lower_bound(positionTable.begin(), positionTable.end(), s.end) - positionTable.begin();
+				// 길이가 0인 형태소가 서식 문자 자리에 있으면 끝이 시작보다 앞설 수 있다
+				size_t endPos = max<size_t>(beginPos, lower_bound(positionTable.begin(), positionTable.end(), s.end) - positionTable.begin());
 				token.position = (uint32_t)beginPos;
 				token.length = (uint16_t)(endPos - beginPos);
 				token.score = s.wordScore;
@@ -1070,7 +1082,24 @@ namespace kiwi
 		normalizedStr.clear();
 		positionTable.clear();
 		pretokenizedGroup.clear();
-		normalizeHangulWithPosition(str.begin(), str.end(), back_inserter(normalizedStr), back_inserter(positionTable));
+		// 직접 지정한 구간이나 토큰이 보이지 않는 서식 문자로만 되어 있으면 길이가 0이 되지 않도록 남긴다
+		const auto keepInvisible = [&](size_t i)
+		{
+			const auto isInvisibleRange = [&](size_t begin, size_t end)
+			{
+				return begin <= i && i < end && all_of(str.begin() + begin, str.begin() + end, isInvisibleFormatChr);
+			};
+			return any_of(pretokenized.begin(), pretokenized.end(), [&](const PretokenizedSpan& s)
+			{
+				if (i < s.begin || s.end <= i) return false;
+				return isInvisibleRange(s.begin, s.end)
+					|| (s.tokenization.size() > 1 && any_of(s.tokenization.begin(), s.tokenization.end(), [&](const BasicToken& t)
+					{
+						return isInvisibleRange(s.begin + t.begin, s.begin + t.end);
+					}));
+			});
+		};
+		normalizeHangulWithPosition(str.begin(), str.end(), back_inserter(normalizedStr), back_inserter(positionTable), keepInvisible);
 
 		if (!!(option.match & Match::normalizeCoda)) normalizeCoda(normalizedStr.begin(), normalizedStr.end());
 
@@ -1098,7 +1127,7 @@ namespace kiwi
 		// 분석할 문장에 포함된 개별 문자에 대해 어절번호를 생성한다
 		thread_local Vector<uint16_t> wordPositions;
 		wordPositions.clear();
-		getWordPositions(wordPositions, str.begin(), str.end());
+		getWordPositions(wordPositions, str.begin(), str.end(), keepInvisible);
 		
 		SubstringCounter substringCounter;
 		if (topN && ((option.match & Match::oovMask) >= Match::oovChrFreqModel || !!(option.match & Match::oovTotalConsistency)))
@@ -1227,7 +1256,7 @@ namespace kiwi
 		for (auto& r : ret)
 		{
 			fillPairedTokenInfo(r.first);
-			fillSentLineInfo(r.first, newlines);
+			fillSentLineInfo(r.first, str, newlines);
 		}
 
 		if (ret.empty()) ret.emplace_back();
@@ -1307,7 +1336,7 @@ namespace kiwi
 		}
 	}
 
-	MorphGraph Kiwi::buildMorphGraph(const u16string& str, AnalyzeOption option,
+	MorphGraph Kiwi::buildMorphGraph(const u16string& rawStr, AnalyzeOption option,
 		const MorphGraphOption& graphOption,
 		const optional<KiwiConfig>& overrideConfig) const
 	{
@@ -1442,7 +1471,18 @@ namespace kiwi
 			}
 		};
 		// graphOption.topN > 0이면 같은 노드에서 찾은 상위 분석도 topPaths로 받는다
-		ret.topPaths = analyzeWithNodes(str, graphOption.topN, option, {}, config, normalizedStr, positionTable, addNodeEdges);
+		ret.topPaths = analyzeWithNodes(rawStr, graphOption.topN, option, {}, config, normalizedStr, positionTable, addNodeEdges);
+
+		// 미등록어 구간도 분석과 똑같이 보이지 않는 서식 문자를 뺀 문자열에서 찾는다
+		u16string str;
+		Vector<uint32_t> strPositions;
+		for (size_t i = 0; i < rawStr.size(); ++i)
+		{
+			if (isInvisibleFormatChr(rawStr[i])) continue;
+			str.push_back(rawStr[i]);
+			strPositions.emplace_back(positionTable[i]);
+		}
+		strPositions.emplace_back(positionTable.back());
 
 		// 글자별 태그. 끝에 unknown을 하나 두어 구간을 훑는 반복이 끝에서 멈추게 한다
 		Vector<POSTag> tags(str.size() + 1, POSTag::unknown);
@@ -1452,7 +1492,7 @@ namespace kiwi
 		{
 			Morphs morphs;
 			morphs.emplace_back(move(surface), tag);
-			edges.push_back({ positionTable[a], positionTable[b], 0, move(morphs) });
+			edges.push_back({ strPositions[a], strPositions[b], 0, move(morphs) });
 		};
 
 		// 미등록어 구간(태그 UN): 한글 음절로만 된 구간은 어디서나, 공백을 낀 구간은 공백을 하나로 줄여서. 품사는 쓰는 쪽이 정한다
