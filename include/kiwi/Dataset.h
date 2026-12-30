@@ -54,6 +54,8 @@ namespace kiwi
 		std::unique_ptr<utils::ThreadPool> workers;
 		std::shared_ptr<KiwiBuilder> dummyBuilder;
 		float dropoutProbOnHistory = 0;
+		float complexDropoutProb = 0;
+		float nonKeyframeProb = 1;
 		std::discrete_distribution<> dropout;
 		std::discrete_distribution<> ssAugmentor;
 		std::discrete_distribution<> nounAugmentor;
@@ -82,9 +84,13 @@ namespace kiwi
 		std::array<uint32_t, static_cast<size_t>(Kiwi::SpecialMorph::max)> specialMorphIds = { { 0, } };
 
 		size_t numValidTokensInSent(size_t sentId) const;
+		double itemKeepRatio() const;
+		size_t minNumItemsInSent(size_t sentId) const;
+		double expectedNumItemsInSent(size_t sentId) const;
 
 		template<class Token>
-		void prepareInOutData(Deque<int32_t>& inData, Deque<int32_t>& outData, const Vector<Token>& tokens, std::mt19937_64& rng) const;
+		void prepareInOutData(Deque<int32_t>& inData, Deque<int32_t>& outData, const Vector<Token>& tokens, std::mt19937_64& rng,
+			Vector<uint8_t>* keptItems = nullptr) const;
 
 		bool tokenizeUnlikely(Vector<std::pair<int32_t, int32_t>>& out, int32_t prefix, int32_t target, int32_t suffix, std::mt19937_64& rng) const;
 

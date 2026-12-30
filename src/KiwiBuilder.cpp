@@ -699,6 +699,7 @@ void KiwiBuilder::_addCorpusTo(
 	double splitCnt = 0;
 	size_t numLine = 0;
 	string line;
+	bool hasUnknownTag = false;
 
 	const auto insertWord = [&](const KString& form, POSTag tag, int senseId)
 	{
@@ -778,6 +779,12 @@ void KiwiBuilder::_addCorpusTo(
 		++numLine;
 		auto wstr = utf8To16(line);
 		if (!wstr.empty() && wstr.back() == '\n') wstr.pop_back();
+		if (wstr.empty() && hasUnknownTag)
+		{
+			wids.clear();
+			hasUnknownTag = false;
+			continue;
+		}
 		if (wstr.empty() && wids.size() > 1)
 		{
 			splitCnt += splitRatio;
@@ -818,10 +825,14 @@ void KiwiBuilder::_addCorpusTo(
 			if (i + 1 < fields.size())
 			{
 				t = toPOSTag(fields[i + 1]);
-				if (t == POSTag::max && !alreadyPrintError)
+				if (t == POSTag::max)
 				{
-					cerr << "Unknown tag(" << utf16To8(fields[i + 1]) << ") at line " << numLine << " :\t" << line << endl;
-					alreadyPrintError = true;
+					if (!alreadyPrintError)
+					{
+						cerr << "Unknown tag(" << utf16To8(fields[i + 1]) << ") at line " << numLine << ", dropping the sentence :\t" << line << endl;
+						alreadyPrintError = true;
+					}
+					hasUnknownTag = true;
 				}
 
 				if (t == POSTag::z_siot || i == mergedIndex)
@@ -874,7 +885,7 @@ void KiwiBuilder::_addCorpusTo(
 		}
 	}
 
-	if (wids.size() > 1)
+	if (wids.size() > 1 && !hasUnknownTag)
 	{
 		splitCnt += splitRatio;
 		auto& o = splitOut && splitCnt >= 1 ? *splitOut : out;
@@ -1868,7 +1879,8 @@ void KiwiBuilder::buildCombinedMorphemes(
 	};
 
 	Vector<Vector<size_t>> combiningLeftCands, combiningRightCands;
-	UnorderedMap<std::tuple<KString, POSTag, CondPolarity>, size_t> combiningSuffices;
+	UnorderedMap<std::tuple<KString, POSTag, CondPolarity, Vector<int>>, size_t> combiningSuffices;
+	UnorderedMap<size_t, Vector<int>> suffixBlockedRuleLines;
 	size_t combiningUpdateIdx = defaultFormSize + 3;
 
 	auto ruleLeftIds = combiningRule->getRuleIdsByLeftTag();
@@ -1955,13 +1967,32 @@ void KiwiBuilder::buildCombinedMorphemes(
 				Vector<uint8_t> partialFormInserted(form.size());
 				const auto cform = form;
 
+				const bool isSuffix = suffixBlockedRuleLines.find(i) != suffixBlockedRuleLines.end();
+				Vector<std::tuple<size_t, size_t, CondPolarity>> splits;
+				Vector<int> blockedRuleLines;
 				for (auto id : ids)
 				{
 					auto res = combiningRule->testLeftPattern(form, id);
-					if (res.empty()) continue;
+					const auto isBlocked = [&](const std::tuple<size_t, size_t, CondPolarity>& r)
+					{
+						return !isSuffix && combiningRule->isBlockedByContext(id, get<0>(r), U16StringView{ cform.data(), get<1>(r) });
+					};
+					const auto selected = find_if(res.begin(), res.end(), [&](const std::tuple<size_t, size_t, CondPolarity>& r) { return !isBlocked(r); });
+					if (selected == res.end()) continue;
+					for (auto& r : res)
+					{
+						if (isBlocked(r)) blockedRuleLines.emplace_back(combiningRule->getRuleLineNo(id, get<0>(r)));
+					}
+					splits.emplace_back(id, get<1>(*selected), get<2>(*selected));
+				}
+				sort(blockedRuleLines.begin(), blockedRuleLines.end());
+				blockedRuleLines.erase(unique(blockedRuleLines.begin(), blockedRuleLines.end()), blockedRuleLines.end());
 
-					auto& startPos = get<1>(res[0]);
-					auto& condPolar = get<2>(res[0]);
+				for (auto& split : splits)
+				{
+					const auto id = get<0>(split);
+					const auto startPos = get<1>(split);
+					const auto condPolar = get<2>(split);
 
 					if (startPos == 0)
 					{
@@ -1971,11 +2002,15 @@ void KiwiBuilder::buildCombinedMorphemes(
 					else
 					{
 						auto inserted = combiningSuffices.emplace(
-							make_tuple(cform.substr(startPos), tag, condPolar),
+							make_tuple(cform.substr(startPos), tag, condPolar, blockedRuleLines),
 							0
 						);
 						if (inserted.second)
 						{
+							if (combiningSuffices.size() > 0xFFFF)
+							{
+								throw Exception{ "Too many partial morphemes for combining rules: " + to_string(combiningSuffices.size()) };
+							}
 							const size_t fid = addForm(newForms, newFormMap, get<0>(inserted.first->first));
 							const size_t newId = morphemes.size() + newMorphemes.size();
 							inserted.first->second = newId;
@@ -1984,6 +2019,7 @@ void KiwiBuilder::buildCombinedMorphemes(
 							newMorph.kform = fid;
 							newMorph.lmMorphemeId = newId;
 							newMorph.combineSocket = combiningSuffices.size();
+							suffixBlockedRuleLines.emplace(newId, blockedRuleLines);
 						}
 
 						if (!partialFormInserted[startPos])
@@ -2023,7 +2059,9 @@ void KiwiBuilder::buildCombinedMorphemes(
 			{
 				if (rfirst == rlast) return;
 				const KString leftForm = getForm(getMorph(leftId).kform).form;
-				const auto leftScan = combiningRule->scanLeft(leftForm, ruleId);
+				auto leftScan = combiningRule->scanLeft(leftForm, ruleId);
+				const auto suffix = suffixBlockedRuleLines.find(leftId);
+				if (suffix != suffixBlockedRuleLines.end()) leftScan.blockedRuleLines = suffix->second;
 				cmb::LeftScan leftScanA;
 				if (isEClass(getMorph(leftId).tag) && leftForm[0] == u'어')
 				{
@@ -3008,6 +3046,24 @@ void KiwiBuilder::convertHSData(
 	const vector<pair<pair<string, POSTag>, vector<pair<string, POSTag>>>>* transform
 ) const
 {
+	vector<ifstream> files(inputPathes.size());
+	vector<istream*> inputs;
+	for (size_t i = 0; i < inputPathes.size(); ++i)
+	{
+		inputs.emplace_back(&openFile(files[i], inputPathes[i]));
+	}
+	convertHSData(inputs, outputPath, morphemeDefPath, morphemeDefMinCnt, generateOovDict, transform);
+}
+
+void KiwiBuilder::convertHSData(
+	const vector<istream*>& inputs,
+	const string& outputPath,
+	const string& morphemeDefPath,
+	size_t morphemeDefMinCnt,
+	bool generateOovDict,
+	const vector<pair<pair<string, POSTag>, vector<pair<string, POSTag>>>>* transform
+) const
+{
 	unique_ptr<KiwiBuilder> dummyBuilder;
 	const KiwiBuilder* srcBuilder = this;
 	MorphemeMap realMorph;
@@ -3048,10 +3104,9 @@ void KiwiBuilder::convertHSData(
 		}
 	}
 
-	for (auto& path : inputPathes)
+	for (auto* is : inputs)
 	{
-		ifstream ifs;
-		srcBuilder->addCorpusTo(sents, openFile(ifs, path), realMorph, 0, nullptr, 
+		srcBuilder->addCorpusTo(sents, *is, realMorph, 0, nullptr, 
 			generateOovDict ? &oovDict: nullptr,
 			transform ? &transformMap : nullptr	
 		);
@@ -3145,6 +3200,8 @@ HSDataset KiwiBuilder::makeHSDataset(const vector<string>& inputPathes,
 		optionForSplit.nounAugmentingProb = 0;
 		optionForSplit.emojiAugmentingProb = 0;
 		optionForSplit.sbAugmentingProb = 0;
+		optionForSplit.complexDropoutProb = 0;
+		optionForSplit.nonKeyframeProb = 1;
 		*splitDataset = HSDataset{ batchSize, causalContextSize, windowSize, true, numWorkers, optionForSplit };
 		splitDataset->dummyBuilder = dataset.dummyBuilder;
 		splitDataset->langModel = dataset.langModel;
@@ -3283,10 +3340,12 @@ HSDataset KiwiBuilder::makeHSDataset(const vector<string>& inputPathes,
 	}
 	dataset.knlmVocabSize = filteredKnlmVocabSize;
 
+	double expectedItems = 0;
 	for (size_t i = 0; i < sents.size(); ++i)
 	{
-		dataset.totalTokens += dataset.numValidTokensInSent(i) - 1;
+		expectedItems += dataset.expectedNumItemsInSent(i);
 	}
+	dataset.totalTokens = (size_t)(expectedItems + 0.5);
 	
 	if (!contextualMapper.empty())
 	{

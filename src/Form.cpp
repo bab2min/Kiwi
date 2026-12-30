@@ -25,7 +25,7 @@ namespace kiwi
 		CondVowel _vowel,
 		CondPolarity _polar,
 		bool _complex,
-		uint8_t _combineSocket)
+		uint16_t _combineSocket)
 		: tag(_tag), combineSocket(_combineSocket)
 	{
 		setVowel(_vowel);
@@ -33,7 +33,7 @@ namespace kiwi
 		setComplex(_complex);
 	}
 
-	DEFINE_SERIALIZER_OUTSIDE(MorphemeRaw, kform, tag, vpPack, senseId, combineSocket, combined, userScore, chunks, chunkPositions, lmMorphemeId, groupId, dialect, _reserved);
+	DEFINE_SERIALIZER_OUTSIDE(MorphemeRaw, kform, tag, vpPack, senseId, _reserved, combined, userScore, chunks, chunkPositions, lmMorphemeId, groupId, dialect, combineSocket);
 
 	Morpheme::Morpheme() = default;
 
@@ -176,6 +176,7 @@ namespace kiwi
 		os << '/';
 		os << tagToString(tag);
 		if (combineSocket) os << '+' << (size_t)combineSocket;
+		else os << '{' << lmMorphemeId << '}';
 		return os;
 	}
 }

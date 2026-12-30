@@ -7,6 +7,19 @@ namespace kiwi
 {
 	using Wid = uint32_t;
 
+	// WordLL에는 결합 번호를 1~255로 접어 담는다. 접은 값이 같을 때만 형태소의 combineSocket으로 다시 비교한다.
+	inline uint8_t foldCombineSocket(uint16_t socket)
+	{
+		return socket ? (uint8_t)((socket - 1) % 255 + 1) : 0;
+	}
+
+	template<class Path>
+	inline bool isSameCombineSocket(const Path& prevPath, const Morpheme* curMorph)
+	{
+		return prevPath.combineSocket == foldCombineSocket(curMorph->combineSocket)
+			&& prevPath.morpheme->combineSocket == curMorph->combineSocket;
+	}
+
 	enum class PathEvaluatingMode
 	{
 		topN,
@@ -243,7 +256,7 @@ namespace kiwi
 					newPath.wid = lastSeqId;
 					if (curMorph->isSingle())
 					{
-						newPath.combineSocket = curMorph->combineSocket;
+						newPath.combineSocket = foldCombineSocket(curMorph->combineSocket);
 						newPath.ownFormId = ownFormId;
 					}
 				}
@@ -298,7 +311,7 @@ namespace kiwi
 				newPath.wid = lastSeqId;
 				if (curMorph->isSingle())
 				{
-					newPath.combineSocket = curMorph->combineSocket;
+					newPath.combineSocket = foldCombineSocket(curMorph->combineSocket);
 					newPath.ownFormId = ownFormId;
 				}
 			}
@@ -490,7 +503,7 @@ namespace kiwi
 					newPath.wid = lastSeqId;
 					if (curMorph->isSingle())
 					{
-						newPath.combineSocket = curMorph->combineSocket;
+						newPath.combineSocket = foldCombineSocket(curMorph->combineSocket);
 						newPath.ownFormId = ownFormId;
 					}
 				}

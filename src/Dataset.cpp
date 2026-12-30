@@ -15,8 +15,10 @@ HSDataset::HSDataset(size_t _batchSize,
 	size_t _workers, 
 	HSDatasetOption option)
 	: workers{ _workers ? make_unique<utils::ThreadPool>(_workers) : nullptr },
-	dropout{ {1 - option.dropoutProb, option.dropoutProb / 3, option.dropoutProb / 3, option.dropoutProb / 6, option.dropoutProb / 6} },
+	dropout{ {1 - option.dropoutProb, option.dropoutProb / 2, option.dropoutProb / 4, option.dropoutProb / 8, option.dropoutProb / 8} },
 	dropoutProbOnHistory{ (float)option.dropoutProbOnHistory },
+	complexDropoutProb{ (float)option.complexDropoutProb },
+	nonKeyframeProb{ (float)option.nonKeyframeProb },
 	ssAugmentor{ {
 			1 - option.ssAugmentingProb,
 			option.ssAugmentingProb / 3,
@@ -49,6 +51,10 @@ HSDataset::HSDataset(size_t _batchSize,
 	exclusiveWindow{ _exclusiveWindow },
 	generateUnlikelihoods{ option.generateUnlikelihoods }
 {
+	if (nonKeyframeProb < 1 && (windowSize > 0 || causalContextSize == 0))
+	{
+		throw std::invalid_argument{ "`nonKeyframeProb` < 1 requires `windowSize` == 0 and `causalContextSize` > 0" };
+	}
 }
 
 HSDataset::~HSDataset() = default;
@@ -101,6 +107,27 @@ void HSDataset::reset()
 		l.restLmLProbsCntData.clear();
 		l.rng.seed(rng());
 	}
+}
+
+double HSDataset::itemKeepRatio() const
+{
+	if (nonKeyframeProb >= 1) return 1;
+	return nonKeyframeProb + (1 - nonKeyframeProb) / causalContextSize;
+}
+
+size_t HSDataset::minNumItemsInSent(size_t sentId) const
+{
+	const size_t n = numValidTokensInSent(sentId) - 1;
+	if (nonKeyframeProb >= 1) return n;
+	return (size_t)((double)n * itemKeepRatio());
+}
+
+double HSDataset::expectedNumItemsInSent(size_t sentId) const
+{
+	const size_t n = numValidTokensInSent(sentId) - 1;
+	if (nonKeyframeProb >= 1) return (double)n;
+	const double r = itemKeepRatio();
+	return (double)n * r + (1 - r);
 }
 
 size_t HSDataset::numValidTokensInSent(size_t sentId) const
@@ -190,10 +217,46 @@ inline int32_t getOutput(const std::pair<int32_t, int32_t>& t, const Vector<std:
 }
 
 template<class Token>
-void HSDataset::prepareInOutData(Deque<int32_t>& inData, Deque<int32_t>& outData, const Vector<Token>& tokens, std::mt19937_64& rng) const
+void HSDataset::prepareInOutData(Deque<int32_t>& inData, Deque<int32_t>& outData, const Vector<Token>& tokens, std::mt19937_64& rng,
+	Vector<uint8_t>* keptItems) const
 {
 	thread_local Deque<int32_t> history;
 	thread_local Vector<uint32_t> contextualTokens;
+	thread_local Vector<size_t> itemPositions;
+	if (keptItems)
+	{
+		keptItems->assign(tokens.size(), 1);
+		itemPositions.clear();
+		for (size_t i = 1; i < tokens.size(); ++i)
+		{
+			const int32_t v = tokenToVocab[getInput(tokens[i], oovDict.get())];
+			if (v == nonVocab || getOutput(tokens[i], oovDict.get()) == 0) continue;
+			itemPositions.emplace_back(i);
+		}
+
+		// 한 item은 마지막 위치와 그 앞 causalContextSize - 1개 위치의 토큰을 함께 학습하므로,
+		// 아직 학습되지 않은 첫 토큰이 다음 item의 문맥 밖으로 밀려나기 전의 item과 마지막 item은 항상 남긴다.
+		// 첫 구간의 길이는 1~causalContextSize에서 무작위로 골라 키프레임 위치가 문장마다 달라지게 한다.
+		size_t firstUncovered = (size_t)-1;
+		size_t span = 1 + std::min((size_t)(std::generate_canonical<float, 32>(rng) * causalContextSize), causalContextSize - 1);
+		for (size_t k = 0; k < itemPositions.size(); ++k)
+		{
+			const size_t i = itemPositions[k];
+			if (firstUncovered == (size_t)-1) firstUncovered = i;
+			const bool keyframe = k + 1 == itemPositions.size() 
+				|| itemPositions[k + 1] >= firstUncovered + span;
+			if (keyframe || std::generate_canonical<float, 32>(rng) < nonKeyframeProb)
+			{
+				firstUncovered = (size_t)-1;
+				span = causalContextSize;
+			}
+			else
+			{
+				(*keptItems)[i] = 0;
+			}
+		}
+	}
+
 	if (windowSize)
 	{
 		history.clear();
@@ -254,7 +317,7 @@ void HSDataset::prepareInOutData(Deque<int32_t>& inData, Deque<int32_t>& outData
 	for (size_t i = 1; i < tokens.size(); ++i)
 	{
 		const int32_t v = tokenToVocab[getInput(tokens[i], oovDict.get())];
-		if (v == nonVocab)
+		if (v == nonVocab || (keptItems && !(*keptItems)[i]))
 		{
 			continue;
 		}
@@ -435,24 +498,42 @@ size_t HSDataset::_next(InTy in, OutTy out, LmTy lmLProbs, NgramTy outNgramNode,
 
 				if (nounAugment < 5)
 				{
-					switch (dropout(local.rng))
+					const auto emitWithDropout = [&](int32_t token, int32_t tagMorph)
 					{
-					case 0: // no dropout
-						tokens.emplace_back(knlm ? t : tWithOOV);
-						break;
-					case 1: // replacement
-						tokens.emplace_back(getDefaultMorphemeId(morphs[t].tag));
-						break;
-					case 2: // deletion
-						break;
-					case 3: // insertion
-						tokens.emplace_back(getDefaultMorphemeId(morphs[t].tag));
-						tokens.emplace_back(knlm ? t : tWithOOV);
-						break;
-					case 4: // insertion
-						tokens.emplace_back(knlm ? t : tWithOOV);
-						tokens.emplace_back(getDefaultMorphemeId(morphs[t].tag));
-						break;
+						const auto defaultId = getDefaultMorphemeId(morphs[tagMorph].tag);
+						switch (dropout(local.rng))
+						{
+						case 0: // no dropout
+							tokens.emplace_back(token);
+							break;
+						case 1: // replacement
+							tokens.emplace_back(defaultId);
+							break;
+						case 2: // deletion
+							break;
+						case 3: // insertion
+							tokens.emplace_back(defaultId);
+							tokens.emplace_back(token);
+							break;
+						case 4: // insertion
+							tokens.emplace_back(token);
+							tokens.emplace_back(defaultId);
+							break;
+						}
+					};
+
+					if (complexDropoutProb > 0 && morphs[t].complex() && !morphs[t].chunks.empty()
+						&& std::generate_canonical<float, 32>(local.rng) < complexDropoutProb)
+					{
+						for (auto c : morphs[t].chunks)
+						{
+							if (morphs[c].tag == POSTag::z_coda || morphs[c].tag == POSTag::z_siot) continue;
+							emitWithDropout((int32_t)c, (int32_t)c);
+						}
+					}
+					else
+					{
+						emitWithDropout(knlm ? t : tWithOOV, t);
 					}
 				}
 
@@ -522,7 +603,9 @@ size_t HSDataset::_next(InTy in, OutTy out, LmTy lmLProbs, NgramTy outNgramNode,
 
 			tokens.emplace_back(sent[sent.size() - 1]);
 			const size_t offset = local.outData.size();
-			prepareInOutData(local.inData, local.outData, tokens, local.rng);
+			thread_local Vector<uint8_t> keptItems;
+			const bool sampleKeyframes = nonKeyframeProb < 1;
+			prepareInOutData(local.inData, local.outData, tokens, local.rng, sampleKeyframes ? &keptItems : nullptr);
 
 			local.lmLProbsBuf.resize(tokens.size());
 			local.outNgramNodeBuf.resize(tokens.size());
@@ -530,6 +613,7 @@ size_t HSDataset::_next(InTy in, OutTy out, LmTy lmLProbs, NgramTy outNgramNode,
 			{
 				knlm->evaluate(tokens.begin(), tokens.end(), local.lmLProbsBuf.begin(), local.outNgramNodeBuf.begin());
 			}
+			size_t skippedItems = 0;
 			for (size_t i = 1; i < tokens.size(); ++i)
 			{
 				int32_t t = tokens[i];
@@ -540,7 +624,7 @@ size_t HSDataset::_next(InTy in, OutTy out, LmTy lmLProbs, NgramTy outNgramNode,
 				int32_t v = tokenToVocab[t];
 				if (v == nonVocab)
 				{
-					size_t r = (offset + i - 1) / batchSize;
+					size_t r = (offset + i - 1 - skippedItems) / batchSize;
 					if (local.restLmLProbsData.size() <= r)
 					{
 						local.restLmLProbsData.resize(r + 1);
@@ -548,6 +632,11 @@ size_t HSDataset::_next(InTy in, OutTy out, LmTy lmLProbs, NgramTy outNgramNode,
 					}
 					local.restLmLProbsData[r] += local.lmLProbsBuf[i];
 					local.restLmLProbsCntData[r] += 1;
+					continue;
+				}
+				if (sampleKeyframes && !keptItems[i])
+				{
+					++skippedItems;
 					continue;
 				}
 
@@ -588,7 +677,9 @@ size_t HSDataset::_next(InTy in, OutTy out, LmTy lmLProbs, NgramTy outNgramNode,
 				}
 				local.unlikelihoodBuf.emplace_back(tokens.back(), 0);
 
-				prepareInOutData(local.unlikelihoodInData, local.unlikelihoodOutData, local.unlikelihoodBuf, local.rng);
+				thread_local Vector<uint8_t> keptUnlikelihoodItems;
+				prepareInOutData(local.unlikelihoodInData, local.unlikelihoodOutData, local.unlikelihoodBuf, local.rng, 
+					sampleKeyframes ? &keptUnlikelihoodItems : nullptr);
 			}
 		}
 		return localId;
@@ -604,7 +695,7 @@ size_t HSDataset::_next(InTy in, OutTy out, LmTy lmLProbs, NgramTy outNgramNode,
 			size_t sentCount = 0, tokenCount = locals[passedWorkItems % workers->size()].outData.size();
 			while (tokenCount < batchSize && passedSents + sentCount < numSents())
 			{
-				tokenCount += numValidTokensInSent(shuffledIdx[passedSents + sentCount++]) - 1;
+				tokenCount += minNumItemsInSent(shuffledIdx[passedSents + sentCount++]);
 			}
 
 			if (sentCount > 0)
@@ -643,7 +734,7 @@ size_t HSDataset::_next(InTy in, OutTy out, LmTy lmLProbs, NgramTy outNgramNode,
 			size_t sentCount = 0, tokenCount = locals[0].outData.size();
 			while (tokenCount < batchSize && passedSents + sentCount < numSents())
 			{
-				tokenCount += numValidTokensInSent(shuffledIdx[passedSents + sentCount++]) - 1;
+				tokenCount += minNumItemsInSent(shuffledIdx[passedSents + sentCount++]);
 			}
 
 			if (sentCount > 0)

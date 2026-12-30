@@ -144,8 +144,8 @@ namespace kiwi
 
 	/*
 	* 문장 분리 기준
-	* 1) 종결어미(ef) (요/jx)? (z_coda)? (so|sw|sh|sp|se|sf|(닫는 괄호))*
-	* 2) 종결구두점(sf) (so|sw|sh|sp|se|(닫는 괄호))*
+	* 1) 종결어미(ef) (요/jx)? (z_coda)? (so|sw|w_emoji|sh|sp|se|sf|(닫는 괄호))*
+	* 2) 종결구두점(sf) (so|sw|w_emoji|sh|sp|se|(닫는 괄호))*
 	* 3) 단 종결어미(ef) 바로 다음에 '요'가 아닌 조사(j)나 보조용언(vx), vcp, etm, 다른 어미(ec)가 뒤따르는 경우는 제외
 	*/
 	class SentenceParser
@@ -160,7 +160,16 @@ namespace kiwi
 		} state = State::none;
 		size_t lastPosition = 0;
 		size_t lastLineNumber = 0;
+		POSTag lastTag = POSTag::unknown;
 	public:
+
+		/**
+		* @brief 문단 나눔처럼 바깥에서 문장을 끝냈을 때, 남아 있는 문장 끝 대기 상태를 지운다.
+		*/
+		void resetPending()
+		{
+			state = State::none;
+		}
 
 		bool next(const TokenInfo& t, size_t lineNumber, bool forceNewSent = false)
 		{
@@ -227,6 +236,7 @@ namespace kiwi
 					break;
 				case POSTag::so:
 				case POSTag::sw:
+				case POSTag::w_emoji:
 				case POSTag::sh:
 				case POSTag::sp:
 				case POSTag::se:
@@ -248,6 +258,7 @@ namespace kiwi
 				{
 				case POSTag::so:
 				case POSTag::sw:
+				case POSTag::w_emoji:
 				case POSTag::sh:
 				case POSTag::sp:
 				case POSTag::se:
@@ -267,6 +278,7 @@ namespace kiwi
 				{
 				case POSTag::so:
 				case POSTag::sw:
+				case POSTag::w_emoji:
 				case POSTag::sh:
 				case POSTag::se:
 				case POSTag::sp:
@@ -281,7 +293,9 @@ namespace kiwi
 					break;
 				case POSTag::sl:
 				case POSTag::sn:
-					if (lastPosition == t.position)
+					// 종결구두점에 바로 붙은 알파벳·숫자(3.14, e.g.)는 문장을 끝내지 않는다.
+					// 이모지에 붙은 경우는 이모지가 다음 문장의 시작이므로 해당하지 않는다.
+					if (lastPosition == t.position && lastTag != POSTag::w_emoji)
 					{
 						state = State::none;
 						break;
@@ -295,6 +309,7 @@ namespace kiwi
 			}
 			lastPosition = t.position + t.length;
 			lastLineNumber = lineNumber;
+			lastTag = t.tag;
 			return ret;
 		}
 	};
@@ -335,6 +350,7 @@ namespace kiwi
 				bool includePrevToken = i > 1 && 
 					(tokens[i - 1].tag == POSTag::so 
 						|| tokens[i - 1].tag == POSTag::sw 
+						|| tokens[i - 1].tag == POSTag::w_emoji
 						|| tokens[i - 1].tag == POSTag::sp 
 						|| tokens[i - 1].tag == POSTag::se
 						|| tokens[i - 1].tag == POSTag::sso)
@@ -393,6 +409,8 @@ namespace kiwi
 			if (nlPos > lastNlPos + 1 && sentPos == lastSentPos && !nestedSentEnd)
 			{
 				sentPos++;
+				// 문단 나눔이 이미 문장을 끝냈으므로, 앞 문장의 종결 대기 상태로 다음 문장을 또 나누지 않는다.
+				sp.resetPending();
 			}
 			t.sentPosition = sentPos;
 			t.subSentPosition = (i == nestedSentEnd || i == tokens[nestedSentEnd].pairedToken) ? 0 : subSentPos;

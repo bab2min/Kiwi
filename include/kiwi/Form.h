@@ -45,19 +45,7 @@ namespace kiwi
 		uint8_t vpPack = 0; /**< CondVowel, CondPolarity, complex를 각각 4, 3, 1비트로 묶어서 합친 값 */
 		uint8_t senseId = 0; /**< 의미 번호 */
 
-		/**
-		 * @brief 형태소가 두 부분으로 분할된 경우 결합 번호를 표기하기 위해 사용된다.
-		 *
-		 * @note `덥/VA`, `춥/VA` 등의 형태소는 `어/EC`와 만나면 `더워`, `추워`와 같이 형태가 변화한다.
-		 * 이 경우를 각각 처리하기 보다는 `더/V + ㅂ/V`, `추/V + ㅂ/V`과 같이 분해하면
-		 * `ㅂ/V` + `어/EC`가 `워`로 변한다는 규칙만으로 처리가 가능해진다. (이 규칙은 `chunks`를 이용해 형태소 정보에 담길 수 있음)
-		 * 그러나 모든 ㅂ으로 끝나는 형태소가 위와 같은 규칙에 결합되면 안된다.
-		 * 예를 들어 `굽/VA`의 경우 `어/EC`와 만나도 `굽어`라고 형태가 유지되기 때문.
-		 * 따라서 `ㅂ/V`이 결합할 수 있는 조건을 명시해서 이 조건과 맞는 경우에만 `더/V + ㅂ/V` -> `덥/VA`과 같이 복원해야 한다.
-		 * `combineSocket`이 0이면 이런 결합 조건이 없는 일반 형태소임을 뜻하며, 0이 아닌 경우 결합 조건을 가지고 분해된 형태소임을 뜻한다.
-		 * `더/V`와 `워/UNK`(`ㅂ/V + 어/EC`)는 예를 들어 3과 같이 동일한 combineSocket을 할당해 둘이 서로 결합이 가능한 형태소임을 식별한다.
-		 */
-		uint8_t combineSocket = 0;
+		uint8_t _reserved = 0; /**< 패딩을 위한 필드. */
 
 		/**
 		 * @brief 여러 형태소가 결합되어 형태가 변경된 경우, 원 형태소 목록을 표기하기 위해 사용된다.
@@ -102,7 +90,19 @@ namespace kiwi
 		 */
 		uint32_t groupId = 0;
 		Dialect dialect = Dialect::standard; /**< 형태소의 방언 정보. 기본값은 표준어. */
-		uint16_t _reserved = 0; /**< 패딩을 위한 필드. */
+		/**
+		 * @brief 형태소가 두 부분으로 분할된 경우 결합 번호를 표기하기 위해 사용된다.
+		 *
+		 * @note `덥/VA`, `춥/VA` 등의 형태소는 `어/EC`와 만나면 `더워`, `추워`와 같이 형태가 변화한다.
+		 * 이 경우를 각각 처리하기 보다는 `더/V + ㅂ/V`, `추/V + ㅂ/V`과 같이 분해하면
+		 * `ㅂ/V` + `어/EC`가 `워`로 변한다는 규칙만으로 처리가 가능해진다. (이 규칙은 `chunks`를 이용해 형태소 정보에 담길 수 있음)
+		 * 그러나 모든 ㅂ으로 끝나는 형태소가 위와 같은 규칙에 결합되면 안된다.
+		 * 예를 들어 `굽/VA`의 경우 `어/EC`와 만나도 `굽어`라고 형태가 유지되기 때문.
+		 * 따라서 `ㅂ/V`이 결합할 수 있는 조건을 명시해서 이 조건과 맞는 경우에만 `더/V + ㅂ/V` -> `덥/VA`과 같이 복원해야 한다.
+		 * `combineSocket`이 0이면 이런 결합 조건이 없는 일반 형태소임을 뜻하며, 0이 아닌 경우 결합 조건을 가지고 분해된 형태소임을 뜻한다.
+		 * `더/V`와 `워/UNK`(`ㅂ/V + 어/EC`)는 예를 들어 3과 같이 동일한 combineSocket을 할당해 둘이 서로 결합이 가능한 형태소임을 식별한다.
+		 */
+		uint16_t combineSocket = 0;
 
 		MorphemeRaw();
 		~MorphemeRaw();
@@ -116,7 +116,7 @@ namespace kiwi
 			CondVowel _vowel = CondVowel::none,
 			CondPolarity _polar = CondPolarity::none,
 			bool _complex = false,
-			uint8_t _combineSocket = 0
+			uint16_t _combineSocket = 0
 		);
 
 		/**< 선행형태소의 자/모음 조건 */
@@ -162,13 +162,13 @@ namespace kiwi
 		bool complex : 1;
 		bool saisiot : 1;
 		uint8_t senseId = 0;
-		uint8_t combineSocket = 0;
+		uint8_t chunkSize = 0;
 		int32_t combined = 0;
 		const Morpheme* const* chunkData = nullptr;
 		float userScore = 0;
 		uint32_t lmMorphemeId = 0, origMorphemeId = 0;
 		Dialect dialect = Dialect::standard;
-		uint8_t chunkSize = 0;
+		uint16_t combineSocket = 0;
 
 		Morpheme();
 		~Morpheme();

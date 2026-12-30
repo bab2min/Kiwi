@@ -36,7 +36,7 @@ namespace kiwi
 			// 닫는 괄호는 왼쪽 경계로 처리하지 않음
 			auto c = node->getPrev()->uform.back();
 			auto tag = identifySpecialChr(c);
-			if (tag == POSTag::ssc || c == u'"' || c == u'\'') return false;
+			if (tag == POSTag::ssc || c == u'"' || c == u'\'' || c == u'`') return false;
 
 			// 나머지 특수문자는 왼쪽 경계로 처리
 			if (POSTag::sf <= tag && tag <= POSTag::sb) return true;
@@ -586,7 +586,7 @@ namespace kiwi
 
 
 			bestPathCont.clear();
-			const float additionalScore = curMorph->userScore + nodeLevelDiscount + kw->tagScorer.evalLeftBoundary(hasLeftBoundary(node), curMorph->tag);
+			const float additionalScore = curMorph->userScore + nodeLevelDiscount + kw->tagScorer.evalLeftBoundary(hasLeftBoundary(node), curMorph->isSingle() ? curMorph->tag : curMorph->chunks()[0]->tag);
 
 			RuleBasedScorer ruleBasedScorer{ kw, curMorph, node };
 
@@ -608,7 +608,7 @@ namespace kiwi
 					if (prevPath.combineSocket)
 					{
 						// merge <v> <chunk> with only the same socket
-						if (prevPath.combineSocket != curMorph->combineSocket || curMorph->isSingle())
+						if (!isSameCombineSocket(prevPath, curMorph) || curMorph->isSingle())
 						{
 							continue;
 						}
@@ -702,6 +702,7 @@ namespace kiwi
 			evalMatrix.resize(totalPrevPathes * morphs.size());
 			nextWids.clear();
 
+			const bool leftBoundary = hasLeftBoundary(node);
 			size_t prevId = -1;
 			size_t length;
 			for (auto* prev = node->getPrev(); prev; prev = prev->getSibling())
@@ -714,8 +715,10 @@ namespace kiwi
 					for (size_t curId = 0; curId < morphs.size(); ++curId)
 					{
 						const auto curMorph = morphs[curId];
-						float candScore = prevPath.accScore + curMorph->userScore + nodeLevelDiscount;
-						float firstChunkScore = curMorph->userScore + nodeLevelDiscount;
+						const float morphScore = curMorph->userScore + nodeLevelDiscount
+							+ kw->tagScorer.evalLeftBoundary(leftBoundary, curMorph->isSingle() ? curMorph->tag : curMorph->chunks()[0]->tag);
+						float candScore = prevPath.accScore + morphScore;
+						float firstChunkScore = morphScore;
 						Wid firstWid;
 						if (curMorph->isSingle())
 						{
@@ -737,7 +740,7 @@ namespace kiwi
 						if (prevPath.combineSocket)
 						{
 							// merge <v> <chunk> with only the same socket
-							if (prevPath.combineSocket != curMorph->combineSocket || curMorph->isSingle())
+							if (!isSameCombineSocket(prevPath, curMorph) || curMorph->isSingle())
 							{
 								goto invalidCandidate;
 							}
@@ -846,7 +849,6 @@ namespace kiwi
 				}
 
 				RuleBasedScorer ruleBasedScorer{ kw, firstMorph, node };
-				const float morphScore = kw->tagScorer.evalLeftBoundary(hasLeftBoundary(node), firstMorph->tag);
 				size_t prevId = -1;
 				for (auto* prev = node->getPrev(); prev; prev = prev->getSibling())
 				{

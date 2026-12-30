@@ -51,6 +51,8 @@ namespace kiwi
 		double nounAugmentingProb = 0;
 		double emojiAugmentingProb = 0;
 		double sbAugmentingProb = 0;
+		double complexDropoutProb = 0;
+		double nonKeyframeProb = 1;
 		size_t generateUnlikelihoods = (size_t)-1;
 	};
 
@@ -1092,6 +1094,15 @@ namespace kiwi
 
 		void convertHSData(
 			const std::vector<std::string>& inputPathes,
+			const std::string& outputPath,
+			const std::string& morphemeDefPath = {},
+			size_t morphemeDefMinCnt = 0,
+			bool generateOovDict = false,
+			const std::vector<std::pair<std::pair<std::string, POSTag>, std::vector<std::pair<std::string, POSTag>>>>* transform = nullptr
+		) const;
+
+		void convertHSData(
+			const std::vector<std::istream*>& inputs,
 			const std::string& outputPath,
 			const std::string& morphemeDefPath = {},
 			size_t morphemeDefMinCnt = 0,
