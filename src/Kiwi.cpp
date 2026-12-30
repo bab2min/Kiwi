@@ -642,7 +642,8 @@ namespace kiwi
 	}
 
 	inline void insertPathIntoResults(
-		vector<TokenResult>& ret, 
+		Vector<ResultChunk>& chunks,
+		Vector<BeamEntry>& beam,
 		Vector<PackedState>& spStatesByRet,
 		Vector<uint8_t>& oovTotalCnt,
 		const Vector<PathResult>& pathes,
@@ -655,8 +656,6 @@ namespace kiwi
 		const Vector<uint32_t>& nodeInWhichPretokenized
 	)
 	{
-		Vector<size_t> parentMap;
-
 		uint32_t oovCntArenaMinPtr = -1;
 		if (!!(matchOptions & Match::oovTotalConsistency))
 		{
@@ -666,19 +665,25 @@ namespace kiwi
 			}
 		}
 
-		if (ret.empty())
+		struct Candidate
+		{
+			uint32_t parent;
+			uint32_t path;
+			float score;
+		};
+		Vector<Candidate> cands;
+		if (beam.empty())
 		{
 			const size_t n = min(pathes.size(), topN * 2);
-			ret.resize(n);
-			spStatesByRet.resize(n);
-			parentMap.resize(n);
-			iota(parentMap.begin(), parentMap.end(), 0);
+			for (size_t i = 0; i < n; ++i) cands.push_back({ (uint32_t)-1, (uint32_t)i, 0.f });
 		}
 		else
 		{
 			UnorderedMap<PackedState, uint32_t> prevParents;
+			UnorderedMap<PackedState, size_t> firstRetOfState;
+			UnorderedMap<PackedState, size_t> pathOfFirstRet;
 			Vector<uint8_t> selectedPathes(pathes.size());
-			for (size_t i = 0; i < ret.size(); ++i)
+			for (size_t i = 0; i < beam.size(); ++i)
 			{
 				auto pred = [&](const PathResult& p)
 				{
@@ -689,53 +694,62 @@ namespace kiwi
 				{
 					parent = find_if(pathes.begin(), pathes.end(), pred) - pathes.begin();
 				}
-
-				parentMap.emplace_back(parent);
+				if (firstRetOfState.emplace(spStatesByRet[i], i).second && parent < pathes.size())
+				{
+					pathOfFirstRet.emplace(spStatesByRet[i], parent);
+				}
 				if (parent < pathes.size())
 				{
+					cands.push_back({ (uint32_t)i, (uint32_t)parent, beam[i].score });
 					selectedPathes[parent] = 1;
 					prevParents[spStatesByRet[i]] = parent + 1;
 				}
 			}
 
+			/* k번째 Prefix에는 k번째 경로를 짝지어서 다양성을 유지하되, 
+			상태별 Best Prefix에는 모든 경로를 이어 붙여 최적 경로를 놓치지 않도록 함 */
 			for (size_t i = 0; i < pathes.size(); ++i)
 			{
-				if (selectedPathes[i]) continue;
-				size_t parent = find(spStatesByRet.begin(), spStatesByRet.end(), pathes[i].prevState) - spStatesByRet.begin();
-				
-				if (parent < ret.size())
+				if (selectedPathes[i])
 				{
-					ret.emplace_back();
-					ret.back().first.reserve(ret[parent].first.size() + pathes[i].path.size());
-					// insert, not =, so the room reserved for the path is kept.
-					ret.back().first.insert(ret.back().first.end(), ret[parent].first.begin(), ret[parent].first.end());
-					ret.back().second = ret[parent].second;
-					spStatesByRet.push_back(spStatesByRet[parent]);
-					parentMap.emplace_back(i);
+					auto it = pathOfFirstRet.find(pathes[i].prevState);
+					if (it != pathOfFirstRet.end() && it->second == i) continue;
 				}
-				else
+				auto it = firstRetOfState.find(pathes[i].prevState);
+				if (it == firstRetOfState.end())
 				{
 					// Here is unreachable branch in the normal case.
 					throw std::runtime_error{ "" };
 				}
+				cands.push_back({ (uint32_t)it->second, (uint32_t)i, beam[it->second].score });
 			}
 		}
 
 		UnorderedMap<PackedState, uint32_t> spStateCnt;
-		size_t validTarget = 0;
-		for (size_t i = 0; i < ret.size(); ++i)
+		Vector<size_t> survivors;
+		for (size_t i = 0; i < cands.size(); ++i)
 		{
-			if (parentMap[i] < pathes.size() && spStateCnt[pathes[parentMap[i]].curState] < topN)
-			{
-				if (validTarget != i) ret[validTarget] = move(ret[i]);
-			}
-			else
-			{
-				continue;
-			}
+			auto& cnt = spStateCnt[pathes[cands[i].path].curState];
+			if (cnt >= topN) continue;
+			cnt++;
+			cands[i].score += pathes[cands[i].path].score;
+			survivors.emplace_back(i);
+		}
+		Vector<size_t> idx(survivors.size());
+		iota(idx.begin(), idx.end(), 0);
+		sort(idx.begin(), idx.end(), [&](size_t a, size_t b) { return cands[survivors[a]].score > cands[survivors[b]].score; });
 
-			auto& r = pathes[parentMap[i]];
-			auto& rarr = ret[validTarget].first;
+		const size_t maxCands = min(topN * 2, survivors.size());
+		Vector<BeamEntry> newBeam;
+		Vector<PackedState> newSpStates;
+		newBeam.reserve(maxCands);
+		newSpStates.reserve(maxCands);
+		for (size_t k = 0; k < maxCands; ++k)
+		{
+			auto& c = cands[survivors[idx[k]]];
+			auto& r = pathes[c.path];
+			vector<TokenInfo> rarr;
+			rarr.reserve(r.path.size());
 
 			const KString* prevMorph = nullptr;
 			for (auto& s : r.path)
@@ -799,39 +813,45 @@ namespace kiwi
 				token.wordPosition = wordPositions[token.position];
 				prevMorph = s.morph->kform;
 			}
-			rarr.erase(joinAffixTokens(rarr.begin(), rarr.end(), matchOptions), rarr.end());
-			ret[validTarget].second += r.score;
-			spStatesByRet[validTarget] = r.curState;
-			spStateCnt[r.curState]++;
-			validTarget++;
-		}
-		Vector<size_t> idx(validTarget);
-		iota(idx.begin(), idx.end(), 0);
-		sort(idx.begin(), idx.end(), [&](size_t a, size_t b) { return ret[a].second > ret[b].second; });
-		
-		Vector<TokenResult> sortedRet;
-		Vector<PackedState> sortedSpStatesByRet;
-		const size_t maxCands = min(topN * 2, validTarget);
-		for (size_t i = 0; i < maxCands; ++i)
-		{
-			sortedRet.emplace_back(move(ret[idx[i]]));
-			sortedSpStatesByRet.emplace_back(spStatesByRet[idx[i]]);
-		}
-		ret.clear();
-		spStatesByRet.clear();
-		for (size_t i = 0; i < maxCands; ++i)
-		{
-			ret.emplace_back(move(sortedRet[i]));
+			newBeam.push_back({ (uint32_t)chunks.size(), c.score });
+			chunks.push_back({ c.parent < beam.size() ? beam[c.parent].chunk : (uint32_t)-1, move(rarr) });
 			if (!!(matchOptions & Match::oovTotalConsistency))
 			{
-				spStatesByRet.emplace_back(sortedSpStatesByRet[i].specialState(), sortedSpStatesByRet[i].oovCntArenaPtr() - oovCntArenaMinPtr);
+				newSpStates.emplace_back(r.curState.specialState(), r.curState.oovCntArenaPtr() - oovCntArenaMinPtr);
 			}
 			else
 			{
-				spStatesByRet.emplace_back(sortedSpStatesByRet[i]);
+				newSpStates.emplace_back(r.curState);
 			}
 		}
+		beam = move(newBeam);
+		spStatesByRet = move(newSpStates);
 		if (!!(matchOptions & Match::oovTotalConsistency)) oovTotalCnt.erase(oovTotalCnt.begin(), oovTotalCnt.begin() + oovCntArenaMinPtr);
+	}
+
+	inline void materializeResults(vector<TokenResult>& out, const Vector<ResultChunk>& chunks, const Vector<BeamEntry>& beam, Match matchOptions)
+	{
+		thread_local Vector<uint32_t> lineage;
+		out.resize(beam.size());
+		for (size_t i = 0; i < beam.size(); ++i)
+		{
+			lineage.clear();
+			size_t total = 0;
+			for (uint32_t c = beam[i].chunk; c != (uint32_t)-1; c = chunks[c].parent)
+			{
+				lineage.emplace_back(c);
+				total += chunks[c].tokens.size();
+			}
+			auto& tokens = out[i].first;
+			tokens.clear();
+			tokens.reserve(total);
+			for (auto it = lineage.rbegin(); it != lineage.rend(); ++it)
+			{
+				tokens.insert(tokens.end(), chunks[*it].tokens.begin(), chunks[*it].tokens.end());
+			}
+			tokens.erase(joinAffixTokens(tokens.begin(), tokens.end(), matchOptions), tokens.end());
+			out[i].second = beam[i].score;
+		}
 	}
 
 	inline void makePretokenizedSpanGroup(
@@ -1108,6 +1128,11 @@ namespace kiwi
 			throw invalid_argument{ "`oovChrModel` option is set but the character-level noun model is not loaded." };
 		}
 
+		if (!!(option.match & Match::oovTotalConsistency) && (option.match & Match::oovMask) < Match::oovChrFreqModel)
+		{
+			throw invalid_argument{ "`oovTotalConsistency` option requires `oovChrFreqModel`." };
+		}
+
 		if (option.allowedDialects != Dialect::standard && option.typoTransformer == nullptr)
 		{
 			option.typoTransformer = getDefaultPreparedTypoSet(DefaultTypoSet::dialect);
@@ -1160,6 +1185,8 @@ namespace kiwi
 		}
 
 		vector<TokenResult> ret;
+		Vector<ResultChunk> chunks;
+		Vector<BeamEntry> beam;
 		Vector<PackedState> spStatesByRet;
 		thread_local Vector<KGraphNode> nodes;
 		thread_local Vector<uint32_t> nodeInWhichPretokenized;
@@ -1225,7 +1252,8 @@ namespace kiwi
 				!!(option.match & Match::oovTotalConsistency) ? &oovTotalMap : nullptr,
 				!!(option.match & Match::oovTotalConsistency) ? &oovTotalCnt : nullptr,
 				!!(option.match & Match::oovTotalConsistency) ? &oovPrefixLists : nullptr,
-				!!(option.match & Match::oovTotalConsistency) ? &ret : nullptr,
+				!!(option.match & Match::oovTotalConsistency) ? &chunks : nullptr,
+				!!(option.match & Match::oovTotalConsistency) ? &beam : nullptr,
 				option.openEnding && splitEnd == normalizedStr.size(),
 				!!(option.match & Match::splitComplex),
 				!!(option.match & Match::splitSaisiot),
@@ -1235,7 +1263,7 @@ namespace kiwi
 				option.dialectCost,
 				(option.match & Match::oovMask) >= Match::oovChrFreqModel ? &substringCounter : nullptr
 			});
-			insertPathIntoResults(ret, spStatesByRet, oovTotalCnt,
+			insertPathIntoResults(chunks, beam, spStatesByRet, oovTotalCnt,
 				res, topN, option.match, config.integrateAllomorph, 
 				positionTable, wordPositions, pretokenizedGroup, nodeInWhichPretokenized);
 			if (doLogging)
@@ -1245,12 +1273,13 @@ namespace kiwi
 			}
 		}
 
-		if (!topN) return ret;
-		sort(ret.begin(), ret.end(), [](const TokenResult& a, const TokenResult& b)
+		if (!topN) return {};
+		sort(beam.begin(), beam.end(), [](const BeamEntry& a, const BeamEntry& b)
 		{
-			return a.second > b.second;
+			return a.score > b.score;
 		});
-		if (ret.size() > topN) ret.erase(ret.begin() + topN, ret.end());
+		if (beam.size() > topN) beam.erase(beam.begin() + topN, beam.end());
+		materializeResults(ret, chunks, beam, option.match);
 		
 		auto newlines = allNewLinePositions(str);
 		for (auto& r : ret)

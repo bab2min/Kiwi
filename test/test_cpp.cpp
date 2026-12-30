@@ -368,6 +368,109 @@ TEST(KiwiCpp, SplitComplex)
 	}
 }
 
+TEST(KiwiCpp, SplitComplexKeepsAnalysis)
+{
+	Kiwi& kiwi = reuseKiwiInstance();
+	const auto expand = [](const std::vector<TokenInfo>& tokens)
+	{
+		std::vector<POSTag> tags;
+		for (auto& t : tokens)
+		{
+			if (t.morph && t.morph->complex && !t.morph->chunks().empty())
+			{
+				for (auto c : t.morph->chunks()) tags.emplace_back(c->tag);
+			}
+			else tags.emplace_back(t.tag);
+		}
+		return tags;
+	};
+	const auto tagsOf = [](const std::vector<TokenInfo>& tokens)
+	{
+		std::vector<POSTag> tags;
+		for (auto& t : tokens) tags.emplace_back(t.tag);
+		return tags;
+	};
+
+	for (auto s : {
+		u"집에 가요",
+		u"밥을 먹을까요?",
+		u"얼마나 까만가요?",
+		u"정말 고마워합니다",
+		u"감사히 여깁니다",
+		u"그걸 갈라놨어요",
+		u"많이 먹었어요",
+		u"선생님께서 오셨는데요",
+		u"제가 할게요",
+	})
+	{
+		const std::u16string text = s;
+		auto res1 = kiwi.analyze(text, Match::allWithNormalizing);
+		auto res2 = kiwi.analyze(text, Match::allWithNormalizing | Match::splitComplex);
+		EXPECT_EQ(expand(res1.first), tagsOf(res2.first)) << utf16To8(text);
+		EXPECT_NEAR(res1.second, res2.second, 1e-3) << utf16To8(text);
+
+		float sum1 = 0, sum2 = 0;
+		for (auto& t : res1.first) sum1 += t.score;
+		for (auto& t : res2.first) sum2 += t.score;
+		EXPECT_NEAR(sum1, sum2, 1e-3) << utf16To8(text);
+
+		uint32_t lastPos = 0;
+		for (auto& t : res2.first)
+		{
+			EXPECT_GE(t.position, lastPos) << utf16To8(text);
+			EXPECT_LE(t.position + t.length, text.size()) << utf16To8(text);
+			lastPos = t.position;
+		}
+	}
+
+	auto res = kiwi.analyze(u"학교에 가요", Match::allWithNormalizing | Match::splitComplex).first;
+	ASSERT_EQ(res.size(), 5);
+	EXPECT_EQ(res[2].str, u"가");
+	EXPECT_EQ(res[3].str, u"어");
+	EXPECT_EQ(res[3].tag, POSTag::ef);
+	EXPECT_EQ(res[4].str, u"요");
+	EXPECT_EQ(res[4].tag, POSTag::jx);
+	EXPECT_EQ(res[3].position, 4);
+	EXPECT_EQ(res[3].length, 1);
+	EXPECT_EQ(res[4].position, 5);
+	EXPECT_EQ(res[4].length, 1);
+}
+
+TEST(KiwiCpp, SplitComplexNoDuplicatedTopN)
+{
+	Kiwi& kiwi = reuseKiwiInstance();
+	for (auto s : {
+		u"집에 가요",
+		u"밥을 먹을까요?",
+		u"많이 먹었어요",
+		u"선생님께서 오셨는데요",
+	})
+	{
+		auto res = kiwi.analyze(s, 10, Match::allWithNormalizing | Match::splitComplex);
+		std::set<std::vector<std::tuple<std::u16string, POSTag, uint32_t, uint16_t>>> seen;
+		for (auto& r : res)
+		{
+			std::vector<std::tuple<std::u16string, POSTag, uint32_t, uint16_t>> key;
+			for (auto& t : r.first) key.emplace_back(t.str, t.tag, t.position, t.length);
+			EXPECT_TRUE(seen.emplace(key).second) << utf16To8(s);
+		}
+	}
+}
+
+TEST(KiwiCpp, OovTotalConsistencyRequiresChrFreqModel)
+{
+	Kiwi& kiwi = reuseKiwiInstance();
+	const std::u16string str = u"키위키위는 형태소 분석기다. 키위키위를 써 보자.";
+	for (auto oov : { Match::oovRuleOnly, Match::oovChrModel })
+	{
+		EXPECT_THROW(kiwi.analyze(str, 5, Match::allWithNormalizing | oov | Match::oovTotalConsistency), std::invalid_argument);
+	}
+	for (auto oov : { Match::oovChrFreqModel, Match::oovChrFreqBranchModel })
+	{
+		EXPECT_NO_THROW(kiwi.analyze(str, 5, Match::allWithNormalizing | oov | Match::oovTotalConsistency));
+	}
+}
+
 TEST(KiwiCpp, OldHangul)
 {
 	Kiwi& kiwi = reuseKiwiInstance();

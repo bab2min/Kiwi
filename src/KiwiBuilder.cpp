@@ -597,8 +597,8 @@ auto KiwiBuilder::loadMorphemesFromTxt(std::istream& is, Fn&& filter) -> Morphem
 				formatErrors.emplace_back("cannot find morpheme: " + utf16To8(fd[i]));
 				goto endOfLoop2;
 			}
-			size_t lmId = it->second.first;
-			if (!morphemes[lmId].kform)
+			size_t chunkId = it->second.second;
+			if (!morphemes[it->second.first].kform)
 			{
 				auto it = longTailMap.find(make_pair(norm, tag));
 				if (it == longTailMap.end())
@@ -606,10 +606,10 @@ auto KiwiBuilder::loadMorphemesFromTxt(std::istream& is, Fn&& filter) -> Morphem
 					formatErrors.emplace_back("cannot find morpheme: " + utf16To8(fd[i]));
 					goto endOfLoop2;
 				}
-				lmId = it->second;
+				chunkId = it->second;
 			}
 
-			morph.chunks.emplace_back(lmId);
+			morph.chunks.emplace_back(chunkId);
 			size_t start = fd.back()[i * 2] - u'0';
 			size_t end = fd.back()[i * 2 + 1] - u'0';
 			morph.chunkPositions.emplace_back(posMap[start], posMap[end]);
@@ -1775,7 +1775,21 @@ void KiwiBuilder::addCombinedMorpheme(
 	newMorph.dialect = dialectAnd(newMorph.dialect, r.dialect);
 
 	const size_t fid = addForm(newForms, newFormMap, r.str);
-	newFormCands[fid].emplace_back(newId);
+	auto& cands = newFormCands[fid];
+	// feature condition이 없는 규칙은 여러 번 매칭되지 않도록 이미 매칭된 사례는 여기서 바로 탈출함
+	for (auto cid : cands)
+	{
+		const auto& c = getMorph(cid);
+		if (c.tag == newMorph.tag && c.vpPack == newMorph.vpPack && c.dialect == newMorph.dialect
+			&& c.combineSocket == newMorph.combineSocket && c.userScore == newMorph.userScore
+			&& c.chunks == newMorph.chunks && c.chunkPositions == newMorph.chunkPositions)
+		{
+			newMorphemes.pop_back();
+			if (ruleProfilingCnt) (*ruleProfilingCnt)[r.ruleLineNo]++;
+			return;
+		}
+	}
+	cands.emplace_back(newId);
 	newMorph.kform = fid;
 
 	if (ruleProfilingCnt)

@@ -528,7 +528,8 @@ size_t HSDataset::_next(InTy in, OutTy out, LmTy lmLProbs, NgramTy outNgramNode,
 						for (auto c : morphs[t].chunks)
 						{
 							if (morphs[c].tag == POSTag::z_coda || morphs[c].tag == POSTag::z_siot) continue;
-							emitWithDropout((int32_t)c, (int32_t)c);
+							const auto wid = (int32_t)(morphs[c].lmMorphemeId ? morphs[c].lmMorphemeId : c);
+							emitWithDropout(wid, wid);
 						}
 					}
 					else
