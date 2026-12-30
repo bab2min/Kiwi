@@ -1775,7 +1775,21 @@ void KiwiBuilder::addCombinedMorpheme(
 	newMorph.dialect = dialectAnd(newMorph.dialect, r.dialect);
 
 	const size_t fid = addForm(newForms, newFormMap, r.str);
-	newFormCands[fid].emplace_back(newId);
+	auto& cands = newFormCands[fid];
+	// feature condition이 없는 규칙은 여러 번 매칭되지 않도록 이미 매칭된 사례는 여기서 바로 탈출함
+	for (auto cid : cands)
+	{
+		const auto& c = getMorph(cid);
+		if (c.tag == newMorph.tag && c.vpPack == newMorph.vpPack && c.dialect == newMorph.dialect
+			&& c.combineSocket == newMorph.combineSocket && c.userScore == newMorph.userScore
+			&& c.chunks == newMorph.chunks && c.chunkPositions == newMorph.chunkPositions)
+		{
+			newMorphemes.pop_back();
+			if (ruleProfilingCnt) (*ruleProfilingCnt)[r.ruleLineNo]++;
+			return;
+		}
+	}
+	cands.emplace_back(newId);
 	newMorph.kform = fid;
 
 	if (ruleProfilingCnt)
