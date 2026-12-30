@@ -197,6 +197,18 @@ namespace kiwi
 		}
 	};
 
+	struct ResultChunk
+	{
+		uint32_t parent;
+		std::vector<TokenInfo> tokens;
+	};
+
+	struct BeamEntry
+	{
+		uint32_t chunk;
+		float score;
+	};
+
 	struct FindBestPathArgs
 	{
 		const Kiwi* kw;
@@ -210,7 +222,8 @@ namespace kiwi
 		UnorderedMap<U16StringView, size_t>* oovTotalMap;
 		Vector<uint8_t>* oovTotalCnt;
 		UnorderedMap<OovOrForm, Vector<uint16_t>>* oovPrefixLists;
-		const std::vector<TokenResult>* prevResults = nullptr;
+		const Vector<ResultChunk>* prevChunks = nullptr;
+		const Vector<BeamEntry>* prevBeam = nullptr;
 		bool openEnding;
 		bool splitComplex = false;
 		bool splitSaisiot = false;

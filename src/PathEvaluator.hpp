@@ -1396,20 +1396,23 @@ namespace kiwi
 			(*oovPrefixLists)[OovOrForm{ graph[i].form }].emplace_back(oovIdx);
 
 			size_t prevCnt = -1;
-			if (prevResults->empty())
+			if (prevBeam->empty())
 			{
 				prevCnt = 0;
 			}
 			else
 			{
-				for (auto& r : *prevResults)
+				for (auto& b : *prevBeam)
 				{
 					size_t cnt = 0;
-					for (auto& m : r.first)
+					for (uint32_t ch = b.chunk; ch != (uint32_t)-1; ch = (*prevChunks)[ch].parent)
 					{
-						if (find(targetMorphs.begin(), targetMorphs.end(), m.morph) != targetMorphs.end())
+						for (auto& m : (*prevChunks)[ch].tokens)
 						{
-							cnt++;
+							if (find(targetMorphs.begin(), targetMorphs.end(), m.morph) != targetMorphs.end())
+							{
+								cnt++;
+							}
 						}
 					}
 					prevCnt = min(prevCnt, cnt);
