@@ -457,6 +457,20 @@ TEST(KiwiCpp, SplitComplexNoDuplicatedTopN)
 	}
 }
 
+TEST(KiwiCpp, OovTotalConsistencyRequiresChrFreqModel)
+{
+	Kiwi& kiwi = reuseKiwiInstance();
+	const std::u16string str = u"키위키위는 형태소 분석기다. 키위키위를 써 보자.";
+	for (auto oov : { Match::oovRuleOnly, Match::oovChrModel })
+	{
+		EXPECT_THROW(kiwi.analyze(str, 5, Match::allWithNormalizing | oov | Match::oovTotalConsistency), std::invalid_argument);
+	}
+	for (auto oov : { Match::oovChrFreqModel, Match::oovChrFreqBranchModel })
+	{
+		EXPECT_NO_THROW(kiwi.analyze(str, 5, Match::allWithNormalizing | oov | Match::oovTotalConsistency));
+	}
+}
+
 TEST(KiwiCpp, OldHangul)
 {
 	Kiwi& kiwi = reuseKiwiInstance();
