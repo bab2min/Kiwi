@@ -597,8 +597,8 @@ auto KiwiBuilder::loadMorphemesFromTxt(std::istream& is, Fn&& filter) -> Morphem
 				formatErrors.emplace_back("cannot find morpheme: " + utf16To8(fd[i]));
 				goto endOfLoop2;
 			}
-			size_t lmId = it->second.first;
-			if (!morphemes[lmId].kform)
+			size_t chunkId = it->second.second;
+			if (!morphemes[it->second.first].kform)
 			{
 				auto it = longTailMap.find(make_pair(norm, tag));
 				if (it == longTailMap.end())
@@ -606,10 +606,10 @@ auto KiwiBuilder::loadMorphemesFromTxt(std::istream& is, Fn&& filter) -> Morphem
 					formatErrors.emplace_back("cannot find morpheme: " + utf16To8(fd[i]));
 					goto endOfLoop2;
 				}
-				lmId = it->second;
+				chunkId = it->second;
 			}
 
-			morph.chunks.emplace_back(lmId);
+			morph.chunks.emplace_back(chunkId);
 			size_t start = fd.back()[i * 2] - u'0';
 			size_t end = fd.back()[i * 2 + 1] - u'0';
 			morph.chunkPositions.emplace_back(posMap[start], posMap[end]);

@@ -407,7 +407,6 @@ namespace kiwi
 			{
 				for (auto& curMorph : cands)
 				{
-					if (splitComplex && curMorph->hasComplex()) continue;
 					if (blocklist && curMorph->hasMorpheme(*blocklist)) continue;
 					if (!isDialectAllowed(curMorph->dialect, allowedDialect)) continue;
 
@@ -937,7 +936,6 @@ namespace kiwi
 			validMorphCands.clear();
 			for (auto& curMorph : cands)
 			{
-				if (splitComplex && curMorph->hasComplex()) continue;
 				if (blocklist && curMorph->hasMorpheme(*blocklist)) continue;
 				if (!isDialectAllowed(curMorph->dialect, allowedDialect)) continue;
 
@@ -1092,7 +1090,81 @@ namespace kiwi
 		}
 	};
 
-	template<class WordLL>
+	template<class LangModel, class WordLL>
+	inline void splitComplexTokens(Path& ret,
+		size_t stepBegin,
+		const Vector<const Morpheme*>& origMorphs,
+		const Vector<uint32_t>& wids,
+		typename WordLL::LmState lmState,
+		const LangModel* langMdl,
+		const Morpheme* morphFirst,
+		size_t langVocabSize)
+	{
+		const auto unifyMorpheme = [&](const Morpheme* morph)
+		{
+			if (!within(morph, morphFirst, morphFirst + langVocabSize) || morph->combined) return morph;
+			return morphFirst + morph->lmMorphemeId;
+		};
+
+		Path expanded;
+		for (size_t k = 0; k < origMorphs.size(); ++k)
+		{
+			const auto* cm = origMorphs[k];
+			const PathNode token = ret[stepBegin + k];
+			if (!cm->complex || cm->chunks().empty())
+			{
+				expanded.emplace_back(token);
+				lmState.next(langMdl, wids[k]);
+				continue;
+			}
+
+			auto subState = lmState;
+			const float complexLl = lmState.next(langMdl, wids[k]);
+			const size_t numSubs = cm->chunks().size();
+			Vector<float> subLls(numSubs);
+			float sumLl = 0;
+			for (size_t i = 0; i < numSubs; ++i)
+			{
+				const auto* sub = cm->chunks()[i];
+				if (sub->tag == POSTag::z_siot) continue;
+				subLls[i] = subState.next(langMdl, sub->lmMorphemeId);
+				sumLl += subLls[i];
+			}
+
+			const uint32_t spanBegin = token.begin, spanEnd = token.end;
+			const uint32_t formLen = cm->getForm().size();
+			const bool alignToEnd = k > 0 && k + 1 == origMorphs.size();
+			const int64_t offset = alignToEnd ? (int64_t)spanEnd - formLen : (int64_t)spanBegin;
+			const auto clampPos = [&](int64_t pos)
+			{
+				return (uint32_t)std::min<int64_t>(std::max<int64_t>(pos, spanBegin), spanEnd);
+			};
+
+			for (size_t i = 0; i < numSubs; ++i)
+			{
+				const auto& pos = cm->chunkPositions()[i];
+				const auto* sub = cm->chunks()[i];
+				float score = sumLl != 0 ? complexLl * subLls[i] / sumLl : complexLl / numSubs;
+				if (i == 0) score += token.wordScore - complexLl;
+				expanded.emplace_back(
+					unifyMorpheme(sub),
+					KString{},
+					clampPos(offset + pos.first),
+					clampPos(offset + pos.second),
+					score,
+					token.typoCost / numSubs,
+					token.dialectCost / numSubs,
+					token.typoFormId,
+					token.nodeId
+				);
+			}
+			expanded.back().end = spanEnd;
+		}
+		ret.resize(stepBegin);
+		ret.insert(ret.end(), expanded.begin(), expanded.end());
+	}
+
+	template<class WordLL, class LangModel>
 	inline Path generateTokenList(const WordLL* base,
 		size_t resultIdx,
 		const utils::ContainerSearcher& csearcher,
@@ -1101,9 +1173,13 @@ namespace kiwi
 		float typoCostWeight,
 		float dialectCost,
 		const Morpheme* morphFirst,
+		const LangModel* langMdl,
 		size_t langVocabSize,
+		bool splitComplex,
 		bool splitSaisiot)
 	{
+		Vector<const Morpheme*> origMorphs;
+		Vector<uint32_t> wids;
 		Vector<const WordLL*> steps;
 		for (auto s = base[resultIdx].parent; s != base[s].parent; s = base[s].parent)
 		{
@@ -1215,6 +1291,37 @@ namespace kiwi
 					);
 				}
 				ret.back().end = gNode.endPos;
+			}
+			const bool hasComplexToSplit = splitComplex && !morpheme->saisiot
+				&& (morpheme->isSingle()
+					? !morpheme->combineSocket && morpheme->complex
+					: (morpheme->hasComplex() || (morpheme->combineSocket && prev->morpheme->getCombined()->complex)));
+			if (hasComplexToSplit)
+			{
+				origMorphs.clear();
+				wids.clear();
+				size_t stepBegin;
+				if (morpheme->isSingle())
+				{
+					stepBegin = ret.size() - 1;
+					origMorphs.emplace_back(morpheme);
+					wids.emplace_back(morpheme->lmMorphemeId);
+				}
+				else
+				{
+					stepBegin = ret.size() - morpheme->chunks().size();
+					for (size_t ch = 0; ch < morpheme->chunks().size(); ++ch)
+					{
+						origMorphs.emplace_back(morpheme->chunks()[ch]);
+						wids.emplace_back(morpheme->chunks()[ch]->lmMorphemeId);
+					}
+					if (morpheme->combineSocket)
+					{
+						origMorphs[0] = prev->morpheme->getCombined();
+						wids[0] = origMorphs[0]->lmMorphemeId;
+					}
+				}
+				splitComplexTokens<LangModel, WordLL>(ret, stepBegin, origMorphs, wids, base[cur->parent].lmState, langMdl, morphFirst, langVocabSize);
 			}
 			prev = cur;
 		}
@@ -1980,6 +2087,9 @@ namespace kiwi
 
 		const size_t numCandsPerRootIdAndSpState = (size_t)std::ceil(topN * 2 / (double)numUniqRootIdAndSpState);
 		size_t startIdx = pathIndices[graphSize - 1];
+		const bool dedupOutputs = splitComplex || splitSaisiot;
+		size_t numTaken = 0;
+		size_t groupRetStart = 0;
 		uint64_t prevRootIdAndSpState = 0;
 		if (pathIndices[graphSize - 1] < pathIndices[graphSize]) prevRootIdAndSpState = packStates<useOovTotalConsistency>(pathes[pathIndices[graphSize - 1]]);
 		for (size_t p = pathIndices[graphSize - 1]; p < pathIndices[graphSize]; ++p)
@@ -1990,14 +2100,30 @@ namespace kiwi
 			{
 				startIdx = p;
 				prevRootIdAndSpState = curRootIdAndSpState;
+				numTaken = 0;
+				groupRetStart = ret.size();
 			}
 
-			if (p - startIdx < numCandsPerRootIdAndSpState)
+			if (dedupOutputs ? numTaken < numCandsPerRootIdAndSpState : p - startIdx < numCandsPerRootIdAndSpState)
 			{
 				auto tokens = generateTokenList(
 					pathes.data(), p, csearcher, graph, ownFormList, config.typoCostWeight, dialectCost,
-					kw->morphemes.data(), langVocabSize, splitSaisiot
+					kw->morphemes.data(), langMdl, langVocabSize, splitComplex, splitSaisiot
 				);
+				if (dedupOutputs)
+				{
+					auto sameOutput = [&](const PathResult& r)
+					{
+						return equal(r.path.begin(), r.path.end(), tokens.begin(), tokens.end(), [](const PathNode& a, const PathNode& b)
+						{
+							return a.begin == b.begin && a.end == b.end
+								&& a.morph->tag == b.morph->tag && a.morph->senseId == b.morph->senseId
+								&& (a.str.empty() ? *a.morph->kform : a.str) == (b.str.empty() ? *b.morph->kform : b.str);
+						});
+					};
+					if (any_of(ret.begin() + groupRetStart, ret.end(), sameOutput)) continue;
+				}
+				++numTaken;
 				ret.emplace_back(move(tokens), c.accScore, uniqStates[c.rootId], c.spState);
 
 				if constexpr (useOovTotalConsistency)
