@@ -14,6 +14,10 @@ option(KIWI_BUILD_EVALUATOR  "Build Evaluator" ON)
 option(KIWI_BUILD_MODEL_BUILDER  "Build Model Builder" ON)
 option(KIWI_BUILD_TEST  "Build Test sets" ON)
 option(KIWI_JAVA_BINDING  "Build Java binding" OFF)
+option(KIWI_BUILD_STATIC  "Build static library" ON)
+if(NOT KIWI_BUILD_STATIC AND (KIWI_BUILD_CLI OR KIWI_BUILD_EVALUATOR OR KIWI_BUILD_MODEL_BUILDER OR KIWI_BUILD_TEST OR (KIWI_JAVA_BINDING AND ANDROID) OR EMSCRIPTEN))
+  message(FATAL_ERROR "KIWI_BUILD_STATIC=OFF requires KIWI_BUILD_CLI, KIWI_BUILD_EVALUATOR, KIWI_BUILD_MODEL_BUILDER and KIWI_BUILD_TEST to be OFF and is not supported for the Java binding on Android or with Emscripten, since they link kiwi_static")
+endif()
 set(KIWI_CPU_ARCH "" CACHE STRING "Set architecture type for macOS")
 
 if (NOT CMAKE_BUILD_TYPE)
@@ -248,6 +252,7 @@ else()
   message("Compiling for other")
 endif()
 
+if(KIWI_BUILD_STATIC)
 add_library( "${PROJECT_NAME}_static" STATIC
   ${CORE_SRCS}
   src/capi/kiwi_c.cpp
@@ -256,6 +261,8 @@ add_library( "${PROJECT_NAME}_static" STATIC
 )
 
 install(TARGETS ${PROJECT_NAME}_static PUBLIC_HEADER DESTINATION include/kiwi)
+target_compile_options("${PROJECT_NAME}_static" PRIVATE "${ADDITIONAL_FLAGS}")
+endif()
 
 # Install the kiwi library as well as header files to (`include/kiwi` directory)
 # so that a user can use it in their own projects that are not cmake projects.
@@ -277,8 +284,6 @@ if(KIWI_BUILD_DYNAMIC)
   install(TARGETS ${PROJECT_NAME} PUBLIC_HEADER DESTINATION include/kiwi)
   target_compile_options("${PROJECT_NAME}" PRIVATE "${ADDITIONAL_FLAGS}")
 endif()
-
-target_compile_options("${PROJECT_NAME}_static" PRIVATE "${ADDITIONAL_FLAGS}")
 
 #target_link_libraries("${PROJECT_NAME}_static" cpuinfo_internals)
 #target_link_libraries("${PROJECT_NAME}" cpuinfo)
@@ -316,21 +321,25 @@ endif()
 
 if(MSVC)
   if(KIWI_STATIC_WITHOUT_MT)
-    message(STATUS "Use /MD at kiwi_static")
-    add_library( "${PROJECT_NAME}_mt_static" STATIC
-      ${CORE_SRCS}
-      src/capi/kiwi_c.cpp
-      ${CPUINFO_OBJECTS_STATIC}
-    )
+    if(KIWI_BUILD_STATIC)
+      message(STATUS "Use /MD at kiwi_static")
+      add_library( "${PROJECT_NAME}_mt_static" STATIC
+        ${CORE_SRCS}
+        src/capi/kiwi_c.cpp
+        ${CPUINFO_OBJECTS_STATIC}
+      )
 
-    target_compile_options("${PROJECT_NAME}_mt_static" PUBLIC
-      /MT
-    )
+      target_compile_options("${PROJECT_NAME}_mt_static" PUBLIC
+        /MT
+      )
+    endif()
   else()
     message(STATUS "Use /MT at kiwi_static")
-    target_compile_options("${PROJECT_NAME}_static" PUBLIC
-      /MT
-    )
+    if(KIWI_BUILD_STATIC)
+      target_compile_options("${PROJECT_NAME}_static" PUBLIC
+        /MT
+      )
+    endif()
     target_compile_options("streamvbyte" PUBLIC
       /MT
     )
@@ -343,7 +352,7 @@ if(MSVC)
   endif()
 endif()
 
-if(UNIX AND NOT APPLE AND NOT ANDROID)
+if(UNIX AND NOT APPLE AND NOT ANDROID AND KIWI_BUILD_STATIC)
   target_link_libraries( "${PROJECT_NAME}_static"
     rt
   )
