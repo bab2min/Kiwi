@@ -15,8 +15,8 @@ option(KIWI_BUILD_MODEL_BUILDER  "Build Model Builder" ON)
 option(KIWI_BUILD_TEST  "Build Test sets" ON)
 option(KIWI_JAVA_BINDING  "Build Java binding" OFF)
 option(KIWI_BUILD_STATIC  "Build static library" ON)
-if(NOT KIWI_BUILD_STATIC AND (KIWI_BUILD_CLI OR KIWI_BUILD_EVALUATOR OR KIWI_BUILD_MODEL_BUILDER OR KIWI_BUILD_TEST OR KIWI_JAVA_BINDING))
-  message(FATAL_ERROR "KIWI_BUILD_STATIC=OFF requires KIWI_BUILD_CLI, KIWI_BUILD_EVALUATOR, KIWI_BUILD_MODEL_BUILDER, KIWI_BUILD_TEST and KIWI_JAVA_BINDING to be OFF, since they link kiwi_static")
+if(NOT KIWI_BUILD_STATIC AND (KIWI_BUILD_CLI OR KIWI_BUILD_EVALUATOR OR KIWI_BUILD_MODEL_BUILDER OR KIWI_BUILD_TEST OR KIWI_JAVA_BINDING OR EMSCRIPTEN))
+  message(FATAL_ERROR "KIWI_BUILD_STATIC=OFF requires KIWI_BUILD_CLI, KIWI_BUILD_EVALUATOR, KIWI_BUILD_MODEL_BUILDER, KIWI_BUILD_TEST and KIWI_JAVA_BINDING to be OFF and is not supported with Emscripten, since they and the wasm binding link kiwi_static")
 endif()
 set(KIWI_CPU_ARCH "" CACHE STRING "Set architecture type for macOS")
 
@@ -321,16 +321,18 @@ endif()
 
 if(MSVC)
   if(KIWI_STATIC_WITHOUT_MT)
-    message(STATUS "Use /MD at kiwi_static")
-    add_library( "${PROJECT_NAME}_mt_static" STATIC
-      ${CORE_SRCS}
-      src/capi/kiwi_c.cpp
-      ${CPUINFO_OBJECTS_STATIC}
-    )
+    if(KIWI_BUILD_STATIC)
+      message(STATUS "Use /MD at kiwi_static")
+      add_library( "${PROJECT_NAME}_mt_static" STATIC
+        ${CORE_SRCS}
+        src/capi/kiwi_c.cpp
+        ${CPUINFO_OBJECTS_STATIC}
+      )
 
-    target_compile_options("${PROJECT_NAME}_mt_static" PUBLIC
-      /MT
-    )
+      target_compile_options("${PROJECT_NAME}_mt_static" PUBLIC
+        /MT
+      )
+    endif()
   else()
     message(STATUS "Use /MT at kiwi_static")
     if(KIWI_BUILD_STATIC)
